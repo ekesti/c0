@@ -277,7 +277,17 @@ type RunMetrics struct {
 	Width   float64
 }
 
-var errnoLocFn uintptr
+var (
+	errnoLocFn   uintptr
+	symBenchAdd2 uintptr
+	symFailErrno uintptr
+)
+
+//c0:fn symBenchAdd2 noreenter
+var varBenchAdd2 func(a, b int64) int64
+
+//c0:fn symFailErrno noreenter errno=errnoLocFn
+var varFailErrno func(code int32) (int32, uintptr)
 
 //c0:c noreenter
 type oracleAPI interface {
@@ -393,9 +403,20 @@ func sym(tb testing.TB, h uintptr, name string) uintptr {
 func TestAllABIPaths(t *testing.T) {
 	h := openOracle(t)
 	errnoLocFn = sym(t, h, "get_errno_ptr")
+	symBenchAdd2 = sym(t, h, "bench_add2")
+	symFailErrno = sym(t, h, "fail_with_errno")
 
-	if r, e := cFailWithErrno(sym(t, h, "fail_with_errno"), 22); r != -1 || e != 22 {
+	if r, e := cFailWithErrno(symFailErrno, 22); r != -1 || e != 22 {
 		t.Fatalf("fail_with_errno(22) = (%%d, %%d), want (-1, 22)", r, e)
+	}
+	if got := varBenchAdd2(19, 23); got != 42 {
+		t.Fatalf("varBenchAdd2(19, 23) = %%d, want 42", got)
+	}
+	if allocs := testing.AllocsPerRun(1000, func() { _ = varBenchAdd2(1, 2) }); allocs != 0 {
+		t.Fatalf("varBenchAdd2 allocs = %%v, want 0", allocs)
+	}
+	if r, e := varFailErrno(13); r != -1 || e != 13 {
+		t.Fatalf("varFailErrno(13) = (%%d, %%d), want (-1, 13)", r, e)
 	}
 
 	if got := cCheckStackAlign(sym(t, h, "check_stack_align"), 3.25, 4.5); got != 12.25 {

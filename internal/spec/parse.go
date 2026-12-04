@@ -153,7 +153,17 @@ func ParsePackage(dir string, target abi.Target) (*Package, error) {
 		hasDirectives := false
 		for _, decl := range f.Decls {
 			gd, ok := decl.(*ast.GenDecl)
-			if !ok || gd.Tok != token.TYPE {
+			if !ok || (gd.Tok != token.TYPE && gd.Tok != token.VAR) {
+				continue
+			}
+			if gd.Tok == token.VAR {
+				found, err := parseVarDecl(p, fset, tpkg, sizes, gd, fileNames[fi], fileImports, neededImports)
+				if err != nil {
+					return nil, err
+				}
+				if found {
+					hasDirectives = true
+				}
 				continue
 			}
 			for _, sp := range gd.Specs {
@@ -214,6 +224,305 @@ func ParsePackage(dir string, target abi.Target) (*Package, error) {
 	return p, nil
 }
 
+type callGroupOpts struct {
+	conv                  abi.CallConv
+	defaultNoReenter      bool
+	defaultErrno          bool
+	defaultErrnoFn        string
+	defaultFnExpr         string
+	msgSendExpr           string
+	msgSendStretExpr      string
+	msgSendSuperExpr      string
+	msgSendSuperStretExpr string
+}
+
+func parseCallGroupOpts(target abi.Target, kind string, attrs map[string]string) (callGroupOpts, error) {
+	var g callGroupOpts
+	switch kind {
+	case "c":
+		g.conv = abi.ConvC
+	case "fn":
+		g.conv = abi.ConvC
+		g.defaultFnExpr = attrs["_pos0"]
+		if g.defaultFnExpr == "" {
+			return g, fmt.Errorf("//c0:fn requires a function pointer expression")
+		}
+	case "objc":
+		g.conv = abi.ConvObjC
+		if !target.IsDarwin() {
+			return g, fmt.Errorf("//c0:objc is only valid on darwin targets (got %s)", target)
+		}
+		g.msgSendExpr = attrs["msgSend"]
+		g.msgSendStretExpr = attrs["msgSendStret"]
+		g.msgSendSuperExpr = attrs["msgSendSuper"]
+		g.msgSendSuperStretExpr = attrs["msgSendSuperStret"]
+		if g.msgSendExpr == "" {
+			return g, fmt.Errorf("//c0:objc requires msgSend=<expr>")
+		}
+	case "com":
+		g.conv = abi.ConvCOM
+	default:
+		return g, fmt.Errorf("unsupported call directive //c0:%s", kind)
+	}
+	g.defaultNoReenter = hasFlag(attrs, "noreenter")
+	g.defaultErrno = hasFlag(attrs, "errno") || attrs["errno"] != ""
+	if v := attrs["errno"]; v != "" && v != "true" {
+		g.defaultErrnoFn = v
+	}
+	return g, nil
+}
+
+func parseItemAttrs(doc *ast.CommentGroup, name string) (map[string]string, error) {
+	mAttrs := map[string]string{}
+	line, ok := extractDirective(doc)
+	if !ok {
+		return mAttrs, nil
+	}
+	mk, ma, err := parseDirective(line)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	switch mk {
+	case "sel":
+		if v, ok := ma["_pos0"]; ok {
+			ma["sel"] = v
+		}
+	case "slot":
+		if v, ok := ma["_pos0"]; ok {
+			ma["slot"] = v
+		}
+	case "fn":
+		if v, ok := ma["_pos0"]; ok {
+			ma["fn"] = v
+		}
+	case "opt":
+	default:
+		return nil, fmt.Errorf("%s: unsupported item directive //c0:%s", name, mk)
+	}
+	return ma, nil
+}
+
+func buildCallSpec(
+	p *Package,
+	fset *token.FileSet,
+	sizes types.Sizes,
+	name string,
+	ft *ast.FuncType,
+	sig *types.Signature,
+	group callGroupOpts,
+	mAttrs map[string]string,
+	assignVar bool,
+	fileImports map[string]ImportSpec,
+	neededImports map[string]ImportSpec,
+) (CallSpec, error) {
+	noReenter := group.defaultNoReenter
+	if hasFlag(mAttrs, "noreenter") {
+		noReenter = true
+	}
+	if hasFlag(mAttrs, "reenter") {
+		noReenter = false
+	}
+	captureErrno := group.defaultErrno || hasFlag(mAttrs, "errno") || mAttrs["errno"] != ""
+	errnoFn := group.defaultErrnoFn
+	if v := mAttrs["errno"]; v != "" && v != "true" {
+		errnoFn = v
+	}
+	if captureErrno && !p.Target.IsWindows() && errnoFn == "" {
+		return CallSpec{}, fmt.Errorf("%s: errno on %s requires errno=<errnoLocationFnExpr> (e.g. dlsym __errno_location or __error)", name, p.Target)
+	}
+
+	goParams, err := extractParams(fset, ft.Params, sig.Params(), sizes, fileImports, neededImports)
+	if err != nil {
+		return CallSpec{}, fmt.Errorf("%s: %w", name, err)
+	}
+
+	var res Result
+	if assignVar && captureErrno {
+		res, err = extractVarErrnoResult(fset, ft.Results, sig.Results(), sizes, fileImports, neededImports)
+	} else {
+		res, err = extractResult(fset, ft.Results, sig.Results(), sizes, fileImports, neededImports)
+	}
+	if err != nil {
+		return CallSpec{}, fmt.Errorf("%s: %w", name, err)
+	}
+
+	cs := CallSpec{
+		Name:         name,
+		AssignVar:    assignVar,
+		Conv:         group.conv,
+		NoReenter:    noReenter,
+		CaptureErrno: captureErrno,
+		ErrnoFnExpr:  errnoFn,
+		COMSlot:      -1,
+		GoParams:     goParams,
+		Result:       res,
+	}
+
+	switch group.conv {
+	case abi.ConvC:
+		fnExpr := mAttrs["fn"]
+		if fnExpr == "" {
+			fnExpr = group.defaultFnExpr
+		}
+		if fnExpr != "" {
+			cs.FnExpr = fnExpr
+			cs.Params = goParams
+		} else {
+			if len(goParams) == 0 || goParams[0].ABI.Kind != abi.Uintptr {
+				return CallSpec{}, fmt.Errorf("%s: //c0:c declaration without //c0:fn must take uintptr function pointer as first parameter", name)
+			}
+			cs.ExplicitFn = true
+			cs.Params = goParams[1:]
+		}
+
+	case abi.ConvObjC:
+		cs.ObjCSuper = hasFlag(mAttrs, "super")
+		if cs.ObjCSuper {
+			if group.msgSendSuperExpr == "" {
+				return CallSpec{}, fmt.Errorf("%s: super requires msgSendSuper=<expr> on //c0:objc", name)
+			}
+			cs.FnExpr = group.msgSendSuperExpr
+			cs.FnStretExpr = group.msgSendSuperStretExpr
+		} else {
+			cs.FnExpr = group.msgSendExpr
+			cs.FnStretExpr = group.msgSendStretExpr
+		}
+		selName := mAttrs["sel"]
+		selVar := mAttrs["selVar"]
+		if selName != "" || selVar != "" {
+			if len(goParams) < 1 {
+				return CallSpec{}, fmt.Errorf("%s: //c0:objc declaration requires receiver parameter", name)
+			}
+			cs.ObjCSel = selName
+			cs.ObjCSelVar = selVar
+			abiParams := make([]Param, 0, len(goParams)+1)
+			abiParams = append(abiParams, goParams[0])
+			abiParams = append(abiParams, Param{Name: "_sel", GoType: "uintptr", ABI: abi.UintptrType()})
+			abiParams = append(abiParams, goParams[1:]...)
+			cs.Params = abiParams
+		} else {
+			if len(goParams) < 2 {
+				return CallSpec{}, fmt.Errorf("%s: //c0:objc declaration without //c0:sel requires (receiver, sel, ...) parameters", name)
+			}
+			cs.Params = goParams
+		}
+
+	case abi.ConvCOM:
+		slotStr := mAttrs["slot"]
+		if slotStr == "" {
+			return CallSpec{}, fmt.Errorf("%s: //c0:com declaration requires //c0:slot <N>", name)
+		}
+		slot, err := strconv.Atoi(slotStr)
+		if err != nil || slot < 0 {
+			return CallSpec{}, fmt.Errorf("%s: invalid COM slot %q", name, slotStr)
+		}
+		if len(goParams) < 1 || !goParams[0].ABI.IsInteger() || goParams[0].ABI.Size != 8 {
+			return CallSpec{}, fmt.Errorf("%s: //c0:com declaration first parameter must be 64-bit self/this pointer", name)
+		}
+		cs.COMSlot = slot
+		cs.Params = goParams
+	}
+
+	return cs, nil
+}
+
+func parseVarDecl(
+	p *Package,
+	fset *token.FileSet,
+	tpkg *types.Package,
+	sizes types.Sizes,
+	gd *ast.GenDecl,
+	fileName string,
+	fileImports map[string]ImportSpec,
+	neededImports map[string]ImportSpec,
+) (bool, error) {
+	blockLine, hasBlockDir := extractDirective(gd.Doc)
+	var blockGroup callGroupOpts
+	if hasBlockDir {
+		kind, attrs, err := parseDirective(blockLine)
+		if err != nil {
+			return false, fmt.Errorf("%s: %w", fileName, err)
+		}
+		if tlist, ok := attrs["targets"]; ok && !targetInList(p.Target, tlist) {
+			return true, nil
+		}
+		blockGroup, err = parseCallGroupOpts(p.Target, kind, attrs)
+		if err != nil {
+			return false, fmt.Errorf("%s: %w", fileName, err)
+		}
+	}
+
+	found := hasBlockDir
+	for _, sp := range gd.Specs {
+		vs, ok := sp.(*ast.ValueSpec)
+		if !ok {
+			continue
+		}
+
+		var group callGroupOpts
+		var itemAttrs map[string]string
+
+		if hasBlockDir {
+			group = blockGroup
+			var err error
+			itemAttrs, err = parseItemAttrs(vs.Doc, varSpecLabel(vs))
+			if err != nil {
+				return false, fmt.Errorf("%s:%w", fileName, err)
+			}
+		} else {
+			line, ok := extractDirective(vs.Doc)
+			if !ok {
+				continue
+			}
+			found = true
+			kind, attrs, err := parseDirective(line)
+			if err != nil {
+				return false, fmt.Errorf("%s:%s: %w", fileName, varSpecLabel(vs), err)
+			}
+			if tlist, ok := attrs["targets"]; ok && !targetInList(p.Target, tlist) {
+				continue
+			}
+			group, err = parseCallGroupOpts(p.Target, kind, attrs)
+			if err != nil {
+				return false, fmt.Errorf("%s:%s: %w", fileName, varSpecLabel(vs), err)
+			}
+			itemAttrs = attrs
+		}
+
+		ft, ok := vs.Type.(*ast.FuncType)
+		if !ok {
+			return false, fmt.Errorf("%s:%s: //c0 var declaration must have a func(...) type", fileName, varSpecLabel(vs))
+		}
+		if len(vs.Values) > 0 {
+			return false, fmt.Errorf("%s:%s: //c0 var declaration must not have an initializer", fileName, varSpecLabel(vs))
+		}
+
+		for _, ident := range vs.Names {
+			obj := tpkg.Scope().Lookup(ident.Name)
+			if obj == nil {
+				return false, fmt.Errorf("%s:%s: var not found in package scope", fileName, ident.Name)
+			}
+			sig, ok := obj.Type().Underlying().(*types.Signature)
+			if !ok {
+				return false, fmt.Errorf("%s:%s: var type is not a function signature", fileName, ident.Name)
+			}
+			cs, err := buildCallSpec(p, fset, sizes, ident.Name, ft, sig, group, itemAttrs, true, fileImports, neededImports)
+			if err != nil {
+				return false, fmt.Errorf("%s:%w", fileName, err)
+			}
+			p.Calls = append(p.Calls, cs)
+		}
+	}
+	return found, nil
+}
+
+func varSpecLabel(vs *ast.ValueSpec) string {
+	if len(vs.Names) > 0 {
+		return vs.Names[0].Name
+	}
+	return "var"
+}
+
 func parseInterfaceDecl(
 	p *Package,
 	fset *token.FileSet,
@@ -229,31 +538,9 @@ func parseInterfaceDecl(
 	if !ok {
 		return fmt.Errorf("//c0:%s must annotate an interface type", kind)
 	}
-	var conv abi.CallConv
-	switch kind {
-	case "c":
-		conv = abi.ConvC
-	case "objc":
-		conv = abi.ConvObjC
-		if !p.Target.IsDarwin() {
-			return fmt.Errorf("//c0:objc is only valid on darwin targets (got %s)", p.Target)
-		}
-	case "com":
-		conv = abi.ConvCOM
-	}
-
-	defaultNoReenter := hasFlag(attrs, "noreenter")
-	defaultErrno := hasFlag(attrs, "errno") || attrs["errno"] != ""
-	defaultErrnoFn := ""
-	if v := attrs["errno"]; v != "" && v != "true" {
-		defaultErrnoFn = v
-	}
-	msgSendExpr := attrs["msgSend"]
-	msgSendStretExpr := attrs["msgSendStret"]
-	msgSendSuperExpr := attrs["msgSendSuper"]
-	msgSendSuperStretExpr := attrs["msgSendSuperStret"]
-	if conv == abi.ConvObjC && msgSendExpr == "" {
-		return fmt.Errorf("//c0:objc requires msgSend=<expr>")
+	group, err := parseCallGroupOpts(p.Target, kind, attrs)
+	if err != nil {
+		return err
 	}
 
 	obj := tpkg.Scope().Lookup(ts.Name.Name)
@@ -285,138 +572,14 @@ func parseInterfaceDecl(
 		if !ok {
 			return fmt.Errorf("method %s not type-checked", mName)
 		}
-
-		mAttrs := map[string]string{}
-		if line, ok := extractDirective(field.Doc); ok {
-			mk, ma, err := parseDirective(line)
-			if err != nil {
-				return fmt.Errorf("method %s: %w", mName, err)
-			}
-			// Allow shorthand method directives:
-			//   //c0:sel setViewport: [super] [noreenter]
-			//   //c0:slot 13 [noreenter]
-			//   //c0:fn symAddr [noreenter] [errno]
-			switch mk {
-			case "sel":
-				if v, ok := ma["_pos0"]; ok {
-					ma["sel"] = v
-				}
-			case "slot":
-				if v, ok := ma["_pos0"]; ok {
-					ma["slot"] = v
-				}
-			case "fn":
-				if v, ok := ma["_pos0"]; ok {
-					ma["fn"] = v
-				}
-			case "opt":
-				// general attribute overrides only
-			default:
-				return fmt.Errorf("method %s: unsupported method directive //c0:%s", mName, mk)
-			}
-			mAttrs = ma
-		}
-
-		noReenter := defaultNoReenter
-		if hasFlag(mAttrs, "noreenter") {
-			noReenter = true
-		}
-		if hasFlag(mAttrs, "reenter") {
-			noReenter = false
-		}
-		captureErrno := defaultErrno || hasFlag(mAttrs, "errno") || mAttrs["errno"] != ""
-		errnoFn := defaultErrnoFn
-		if v := mAttrs["errno"]; v != "" && v != "true" {
-			errnoFn = v
-		}
-		if captureErrno && !p.Target.IsWindows() && errnoFn == "" {
-			return fmt.Errorf("method %s: errno on %s requires errno=<errnoLocationFnExpr> (e.g. dlsym __errno_location or __error)", mName, p.Target)
-		}
-
-		goParams, err := extractParams(fset, ft.Params, sig.Params(), sizes, fileImports, neededImports)
+		mAttrs, err := parseItemAttrs(field.Doc, "method "+mName)
 		if err != nil {
-			return fmt.Errorf("method %s: %w", mName, err)
+			return err
 		}
-		res, err := extractResult(fset, ft.Results, sig.Results(), sizes, fileImports, neededImports)
+		cs, err := buildCallSpec(p, fset, sizes, mName, ft, sig, group, mAttrs, false, fileImports, neededImports)
 		if err != nil {
-			return fmt.Errorf("method %s: %w", mName, err)
+			return fmt.Errorf("method %w", err)
 		}
-
-		cs := CallSpec{
-			Name:         mName,
-			Conv:         conv,
-			NoReenter:    noReenter,
-			CaptureErrno: captureErrno,
-			ErrnoFnExpr:  errnoFn,
-			COMSlot:      -1,
-			GoParams:     goParams,
-			Result:       res,
-		}
-
-		switch conv {
-		case abi.ConvC:
-			if fnExpr := mAttrs["fn"]; fnExpr != "" {
-				cs.FnExpr = fnExpr
-				cs.Params = goParams
-			} else {
-				// First Go parameter is the explicit function pointer (`fn uintptr`).
-				if len(goParams) == 0 || goParams[0].ABI.Kind != abi.Uintptr {
-					return fmt.Errorf("method %s: //c0:c method without //c0:fn must take uintptr function pointer as first parameter", mName)
-				}
-				cs.ExplicitFn = true
-				cs.Params = goParams[1:]
-			}
-
-		case abi.ConvObjC:
-			cs.ObjCSuper = hasFlag(mAttrs, "super")
-			if cs.ObjCSuper {
-				if msgSendSuperExpr == "" {
-					return fmt.Errorf("method %s: super requires msgSendSuper=<expr> on //c0:objc", mName)
-				}
-				cs.FnExpr = msgSendSuperExpr
-				cs.FnStretExpr = msgSendSuperStretExpr
-			} else {
-				cs.FnExpr = msgSendExpr
-				cs.FnStretExpr = msgSendStretExpr
-			}
-			selName := mAttrs["sel"]
-			selVar := mAttrs["selVar"]
-			if selName != "" || selVar != "" {
-				if len(goParams) < 1 {
-					return fmt.Errorf("method %s: //c0:objc method requires receiver parameter", mName)
-				}
-				cs.ObjCSel = selName
-				cs.ObjCSelVar = selVar
-				// ABI params are (receiver, hidden SEL, rest...)
-				abiParams := make([]Param, 0, len(goParams)+1)
-				abiParams = append(abiParams, goParams[0])
-				abiParams = append(abiParams, Param{Name: "_sel", GoType: "uintptr", ABI: abi.UintptrType()})
-				abiParams = append(abiParams, goParams[1:]...)
-				cs.Params = abiParams
-			} else {
-				// Explicit selector passed as parameter 1 by the caller.
-				if len(goParams) < 2 {
-					return fmt.Errorf("method %s: //c0:objc method without //c0:sel requires (receiver, sel, ...) parameters", mName)
-				}
-				cs.Params = goParams
-			}
-
-		case abi.ConvCOM:
-			slotStr := mAttrs["slot"]
-			if slotStr == "" {
-				return fmt.Errorf("method %s: //c0:com method requires //c0:slot <N>", mName)
-			}
-			slot, err := strconv.Atoi(slotStr)
-			if err != nil || slot < 0 {
-				return fmt.Errorf("method %s: invalid COM slot %q", mName, slotStr)
-			}
-			if len(goParams) < 1 || !goParams[0].ABI.IsInteger() || goParams[0].ABI.Size != 8 {
-				return fmt.Errorf("method %s: //c0:com method first parameter must be 64-bit self/this pointer", mName)
-			}
-			cs.COMSlot = slot
-			cs.Params = goParams
-		}
-
 		p.Calls = append(p.Calls, cs)
 	}
 	return nil
@@ -649,6 +812,39 @@ func extractResult(
 	}, nil
 }
 
+// extractVarErrnoResult extracts the C return type from a var function with
+// errno enabled: either (T, uintptr) for a non-void C return or (uintptr) for
+// a void C return.
+func extractVarErrnoResult(
+	fset *token.FileSet,
+	astList *ast.FieldList,
+	tuple *types.Tuple,
+	sizes types.Sizes,
+	fileImports map[string]ImportSpec,
+	neededImports map[string]ImportSpec,
+) (Result, error) {
+	if tuple == nil || tuple.Len() == 0 || tuple.Len() > 2 {
+		return Result{}, fmt.Errorf("var with errno must return (T, uintptr) or uintptr")
+	}
+	last, err := toABIType(tuple.At(tuple.Len()-1).Type(), sizes)
+	if err != nil || last.Kind != abi.Uintptr {
+		return Result{}, fmt.Errorf("var with errno must have trailing uintptr errno result")
+	}
+	if tuple.Len() == 1 {
+		return Result{ABI: abi.VoidType()}, nil
+	}
+	astTypes := flattenFieldTypes(astList)
+	at, err := toABIType(tuple.At(0).Type(), sizes)
+	if err != nil {
+		return Result{}, fmt.Errorf("result: %w", err)
+	}
+	recordNeededImports(astTypes[0], fileImports, neededImports)
+	return Result{
+		GoType: exprString(fset, astTypes[0]),
+		ABI:    at,
+	}, nil
+}
+
 func toABIType(t types.Type, sizes types.Sizes) (*abi.Type, error) {
 	if t == nil {
 		return nil, fmt.Errorf("nil type")
@@ -786,44 +982,53 @@ func hasFlag(attrs map[string]string, name string) bool {
 func findExplicitTargets(f *ast.File) ([]abi.Target, error) {
 	var out []abi.Target
 	seen := make(map[abi.Target]bool)
+	addFromDoc := func(doc *ast.CommentGroup) error {
+		line, ok := extractDirective(doc)
+		if !ok {
+			return nil
+		}
+		_, attrs, err := parseDirective(line)
+		if err != nil {
+			return err
+		}
+		tlist, ok := attrs["targets"]
+		if !ok {
+			return nil
+		}
+		for part := range strings.SplitSeq(tlist, ",") {
+			osName, archName, ok := strings.Cut(strings.TrimSpace(part), "/")
+			if !ok {
+				return fmt.Errorf("invalid target %q (want os/arch)", part)
+			}
+			t := abi.Target{OS: osName, Arch: archName}
+			if err := t.Validate(); err != nil {
+				return err
+			}
+			if !seen[t] {
+				seen[t] = true
+				out = append(out, t)
+			}
+		}
+		return nil
+	}
+
 	for _, decl := range f.Decls {
 		gd, ok := decl.(*ast.GenDecl)
-		if !ok || gd.Tok != token.TYPE {
+		if !ok || (gd.Tok != token.TYPE && gd.Tok != token.VAR) {
 			continue
 		}
+		if err := addFromDoc(gd.Doc); err != nil {
+			return nil, err
+		}
 		for _, sp := range gd.Specs {
-			ts, ok := sp.(*ast.TypeSpec)
-			if !ok {
-				continue
-			}
-			doc := ts.Doc
-			if doc == nil && len(gd.Specs) == 1 {
-				doc = gd.Doc
-			}
-			line, ok := extractDirective(doc)
-			if !ok {
-				continue
-			}
-			_, attrs, err := parseDirective(line)
-			if err != nil {
-				return nil, err
-			}
-			tlist, ok := attrs["targets"]
-			if !ok {
-				continue
-			}
-			for part := range strings.SplitSeq(tlist, ",") {
-				osName, archName, ok := strings.Cut(strings.TrimSpace(part), "/")
-				if !ok {
-					return nil, fmt.Errorf("invalid target %q (want os/arch)", part)
-				}
-				t := abi.Target{OS: osName, Arch: archName}
-				if err := t.Validate(); err != nil {
+			switch s := sp.(type) {
+			case *ast.TypeSpec:
+				if err := addFromDoc(s.Doc); err != nil {
 					return nil, err
 				}
-				if !seen[t] {
-					seen[t] = true
-					out = append(out, t)
+			case *ast.ValueSpec:
+				if err := addFromDoc(s.Doc); err != nil {
+					return nil, err
 				}
 			}
 		}

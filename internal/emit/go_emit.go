@@ -25,6 +25,7 @@ func emitGo(pkg *spec.Package, callPlans []*abi.CallPlan, cbPlans []*abi.Callbac
 	hasCalls := len(pkg.Calls) > 0
 	hasReenter := false
 	hasObjCSelInit := false
+	hasVarAssign := false
 	hasWinSyscallCB := false
 	hasWinFloatCB := false
 	hasUnixCB := false
@@ -36,6 +37,9 @@ func emitGo(pkg *spec.Package, callPlans []*abi.CallPlan, cbPlans []*abi.Callbac
 		}
 		if c.Conv == abi.ConvObjC && c.ObjCSel != "" && c.ObjCSelVar == "" {
 			hasObjCSelInit = true
+		}
+		if c.AssignVar {
+			hasVarAssign = true
 		}
 	}
 	for _, cb := range pkg.Callbacks {
@@ -122,7 +126,7 @@ func emitGo(pkg *spec.Package, callPlans []*abi.CallPlan, cbPlans []*abi.Callbac
 		b.WriteString("func _c0_cgocall(fn uintptr, arg unsafe.Pointer) int32\n\n")
 	}
 
-	// Emit ObjC selector cache variables and init().
+	// Emit ObjC selector cache variables and unified init() (selectors + var bindings).
 	if hasObjCSelInit {
 		b.WriteString("var (\n")
 		for _, c := range pkg.Calls {
@@ -130,10 +134,18 @@ func emitGo(pkg *spec.Package, callPlans []*abi.CallPlan, cbPlans []*abi.Callbac
 				fmt.Fprintf(&b, "\t_c0_sel_%s uintptr\n", c.Name)
 			}
 		}
-		b.WriteString(")\n\nfunc init() {\n")
+		b.WriteString(")\n\n")
+	}
+	if hasObjCSelInit || hasVarAssign {
+		b.WriteString("func init() {\n")
 		for _, c := range pkg.Calls {
 			if c.Conv == abi.ConvObjC && c.ObjCSel != "" && c.ObjCSelVar == "" {
 				fmt.Fprintf(&b, "\t_c0_sel_%s = uintptr(objc.RegisterName(%q))\n", c.Name, c.ObjCSel)
+			}
+		}
+		for _, c := range pkg.Calls {
+			if c.AssignVar {
+				fmt.Fprintf(&b, "\t%s = _c0_impl_%s\n", c.Name, c.Name)
 			}
 		}
 		b.WriteString("}\n\n")
@@ -212,7 +224,11 @@ func emitCallGo(b *bytes.Buffer, target abi.Target, c spec.CallSpec, plan *abi.C
 	}
 
 	// Function signature
-	fmt.Fprintf(b, "func %s(", c.Name)
+	funcName := c.Name
+	if c.AssignVar {
+		funcName = "_c0_impl_" + c.Name
+	}
+	fmt.Fprintf(b, "func %s(", funcName)
 	for i, p := range c.GoParams {
 		if i > 0 {
 			b.WriteString(", ")

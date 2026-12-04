@@ -133,6 +133,12 @@ type darwinObjC interface {
 	getFrame(view id) Rect4D
 	msgExplicitSel(view id, s objc.SEL, r Rect4D) Rect4D
 }
+
+//c0:objc msgSend=msgSendAddr msgSendStret=msgSendStretAddr noreenter
+var (
+	varMsgRect    func(obj id, s objc.SEL) Rect4D
+	varMsgSetRect func(obj id, s objc.SEL, r Rect4D)
+)
 `
 	if err := os.WriteFile(filepath.Join(dir, "darwin_objc.go"), []byte(darwinSrc), 0o644); err != nil {
 		t.Fatal(err)

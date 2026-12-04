@@ -37,7 +37,8 @@ type Result struct {
 
 // CallSpec describes one Go->C/ObjC/COM call wrapper to generate.
 type CallSpec struct {
-	Name         string       // Generated Go function name
+	Name         string       // Generated Go function name (or var name when AssignVar is true)
+	AssignVar    bool         // True => emit _c0_impl_<Name> and bind package var <Name> in init()
 	Conv         abi.CallConv // ConvC, ConvObjC, ConvCOM
 	NoReenter    bool         // True => stack frame + //go:noescape (0 allocs, no pool)
 	CaptureErrno bool         // True => return trailing uintptr errno

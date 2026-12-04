@@ -165,3 +165,73 @@ type deviceContext interface {
 		t.Fatalf("drawIndexed = %+v", pkg.Calls[0])
 	}
 }
+
+func TestParseVarDecls(t *testing.T) {
+	dir := t.TempDir()
+	src := `//go:build darwin
+
+package vtest
+
+import "structs"
+
+type id uintptr
+type sel uintptr
+type nsRect struct {
+	_          structs.HostLayout
+	X, Y, W, H float64
+}
+
+var (
+	msgSendAddr      uintptr
+	msgSendStretAddr uintptr
+	symHypot         uintptr
+	symErrno         uintptr
+)
+
+//c0:fn symHypot noreenter
+var cHypot func(x, y float64) float64
+
+//c0:fn symHypot noreenter errno=symErrno
+var cHypotErr func(x, y float64) (float64, uintptr)
+
+//c0:objc msgSend=msgSendAddr msgSendStret=msgSendStretAddr noreenter
+var (
+	msgRect    func(obj id, s sel) nsRect
+	msgSetRect func(obj id, s sel, r nsRect)
+	//c0:sel setFrame:
+	setFrame func(obj id, r nsRect)
+	//c0:opt reenter
+	msgNextEvent func(obj id, s sel, mask uint64) id
+)
+`
+	if err := os.WriteFile(filepath.Join(dir, "vtest.go"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pkg, err := ParsePackage(dir, abi.DarwinAMD64)
+	if err != nil {
+		t.Fatalf("ParsePackage: %v", err)
+	}
+	if len(pkg.Calls) != 6 {
+		t.Fatalf("len(Calls) = %d, want 6", len(pkg.Calls))
+	}
+	for _, c := range pkg.Calls {
+		if !c.AssignVar {
+			t.Fatalf("call %s: AssignVar = false, want true", c.Name)
+		}
+	}
+	if pkg.Calls[0].Name != "cHypot" || pkg.Calls[0].FnExpr != "symHypot" || !pkg.Calls[0].NoReenter {
+		t.Fatalf("cHypot = %+v", pkg.Calls[0])
+	}
+	if pkg.Calls[1].Name != "cHypotErr" || !pkg.Calls[1].CaptureErrno || pkg.Calls[1].Result.ABI.Kind != abi.Float64 {
+		t.Fatalf("cHypotErr = %+v", pkg.Calls[1])
+	}
+	if pkg.Calls[2].Name != "msgRect" || pkg.Calls[2].Conv != abi.ConvObjC || pkg.Calls[2].FnStretExpr != "msgSendStretAddr" {
+		t.Fatalf("msgRect = %+v", pkg.Calls[2])
+	}
+	if pkg.Calls[4].Name != "setFrame" || pkg.Calls[4].ObjCSel != "setFrame:" || len(pkg.Calls[4].Params) != 3 {
+		t.Fatalf("setFrame = %+v", pkg.Calls[4])
+	}
+	if pkg.Calls[5].Name != "msgNextEvent" || pkg.Calls[5].NoReenter {
+		t.Fatalf("msgNextEvent should override to reenter: %+v", pkg.Calls[5])
+	}
+}
