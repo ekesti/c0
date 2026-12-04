@@ -1,5 +1,8 @@
 ### c0
 
+[![CI](https://github.com/ekesti/c0/actions/workflows/ci.yml/badge.svg)](https://github.com/ekesti/c0/actions/workflows/ci.yml)
+[![Go Reference](https://pkg.go.dev/badge/github.com/ekesti/c0.svg)](https://pkg.go.dev/github.com/ekesti/c0)
+
 A compile-time ABI stub and callback thunk generator for `CGO_ENABLED=0` Go.
 
 - **Zero reflection, zero allocation.** Reads `//c0:` directives on Go `var` and `type` declarations and emits architecture-specific Go wrappers and Plan 9 assembly (`.s`) directly into the target package—20–31 ns/op and 0 B/op on hot paths.

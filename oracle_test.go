@@ -41,15 +41,28 @@ func compileCSharedLib(t *testing.T, dir, cSrc string) string {
 	if err != nil {
 		cc, err = exec.LookPath("gcc")
 		if err != nil {
-			t.Skip("no C compiler (cc/gcc) in PATH")
+			cc, err = exec.LookPath("clang")
+			if err != nil {
+				t.Skip("no C compiler (cc/gcc/clang) in PATH")
+			}
 		}
 	}
 	cPath := filepath.Join(dir, "oracle.c")
-	soPath := filepath.Join(dir, "liboracle.so")
 	if err := os.WriteFile(cPath, []byte(cSrc), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(cc, "-O2", "-Wall", "-Wextra", "-Werror", "-shared", "-fPIC", cPath, "-o", soPath)
+	var (
+		soPath string
+		args   []string
+	)
+	if runtime.GOOS == "darwin" {
+		soPath = filepath.Join(dir, "liboracle.dylib")
+		args = []string{"-O2", "-Wall", "-Wextra", "-Werror", "-dynamiclib", cPath, "-o", soPath}
+	} else {
+		soPath = filepath.Join(dir, "liboracle.so")
+		args = []string{"-O2", "-Wall", "-Wextra", "-Werror", "-shared", "-fPIC", cPath, "-o", soPath}
+	}
+	cmd := exec.Command(cc, args...)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("compile C oracle failed: %v\n%s\n--- C source ---\n%s", err, out, cSrc)
 	}
@@ -57,8 +70,8 @@ func compileCSharedLib(t *testing.T, dir, cSrc string) string {
 }
 
 func TestOracleCallsCallbacksAndBenchmarks(t *testing.T) {
-	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
-		t.Skipf("live .so oracle currently targets linux/amd64 host (running %s/%s)", runtime.GOOS, runtime.GOARCH)
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skipf("Unix C oracle skipped on %s/%s", runtime.GOOS, runtime.GOARCH)
 	}
 	tgt := hostTarget(t)
 	dir := t.TempDir()
@@ -67,7 +80,9 @@ func TestOracleCallsCallbacksAndBenchmarks(t *testing.T) {
 #include <stdbool.h>
 #include <stddef.h>
 #include <errno.h>
+#if defined(__x86_64__)
 #include <emmintrin.h>
+#endif
 
 typedef struct { int64_t a; int64_t b; } PairInt;
 typedef struct { double x; double y; } PairFloat;
@@ -79,14 +94,20 @@ typedef struct { double x, y, w, h; } Rect4D;
 typedef struct { double ox, oy, w, h, z0, z1; } Viewport48;
 typedef struct { double ascent, descent, width; } RunMetrics;
 
-// Explicit 16-byte aligned SSE store/load: crashes with SIGSEGV if SP % 16 != 0 at CALL.
+// Explicit 16-byte aligned check: on x86_64 crashes with SIGSEGV if SP % 16 != 0 at CALL.
 double check_stack_align(double a, double b) {
+#if defined(__x86_64__)
     __m128d v __attribute__((aligned(16)));
     double buf[2] __attribute__((aligned(16))) = {a, b};
     __asm__ volatile ("movapd %1, %0" : "=x"(v) : "m"(buf));
     double out[2] __attribute__((aligned(16)));
     __asm__ volatile ("movapd %1, %0" : "=m"(out) : "x"(v));
     return out[0] + out[1] * 2.0;
+#else
+    double buf[2] __attribute__((aligned(16))) = {a, b};
+    if (((uintptr_t)&buf & 15) != 0) return -1.0;
+    return buf[0] + buf[1] * 2.0;
+#endif
 }
 
 double mix_scalars(bool flag, int8_t i8, uint16_t u16, int32_t i32, int64_t i64, float f32, double f64, int32_t *out) {
@@ -603,8 +624,8 @@ func BenchmarkComparePurego(b *testing.B) {
 // floats, mixed 6B..48B structs, stack spilling, and sret returns), compiles C
 // with host gcc -O2, generates c0 stubs, and verifies bit-exact roundtrip.
 func TestOracleDifferentialFuzzer(t *testing.T) {
-	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
-		t.Skipf("live fuzzer targets linux/amd64 host")
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skipf("Unix differential fuzzer skipped on %s/%s", runtime.GOOS, runtime.GOARCH)
 	}
 	tgt := hostTarget(t)
 	dir := t.TempDir()

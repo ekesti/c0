@@ -177,7 +177,7 @@ type d3dContext interface {
 	// Cross-compile AND assemble every target (including test binaries for layout tests).
 	for _, target := range abi.AllTargets {
 		t.Run(target.String(), func(t *testing.T) {
-			cmd := exec.Command("go", "test", "-c", "-o", os.DevNull, ".")
+			cmd := exec.Command("go", "test", "-c", "-o", filepath.Join(t.TempDir(), "c0test.bin"), ".")
 			cmd.Dir = dir
 			cmd.Env = append(os.Environ(),
 				"GOOS="+target.OS,

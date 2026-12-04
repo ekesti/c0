@@ -4,24 +4,30 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/ekesti/c0/internal/abi"
 	"github.com/ekesti/c0/internal/emit"
 )
 
-// TestOracleWin64UnderWine cross-compiles a real GOOS=windows GOARCH=amd64
-// CGO_ENABLED=0 test binary and executes it live under Wine to verify:
+// TestOracleWin64Live builds a real GOOS=windows GOARCH=amd64 CGO_ENABLED=0
+// test binary and executes it natively on Windows (or under Wine on Linux) to verify:
 //   - Win64 float & mixed-slot calls into msvcrt.dll (hypot, atan2, qsort)
-//   - Win64 TEB LastErrorValue capture via 0x68(GS) (kernel32.dll SetLastError)
+//   - Win64 TEB LastErrorValue capture via 0x30(GS) -> 0x68(AX) (kernel32.dll CloseHandle)
 //   - Win64 COM vtable dispatch (including >4 stack args)
 //   - Win64 syscall.NewCallback float-arg & float-return thunks (UIA pattern)
 //   - Win64 COM sret-in-RDX + PassIndirect struct copies via runtime.cgocallback
 //   - Win64 leaf_getter (CX base) and leaf_noop
 func TestOracleWin64UnderWine(t *testing.T) {
-	winePath, err := exec.LookPath("wine")
-	if err != nil {
-		t.Skip("wine not in PATH; skipping live Win64 execution test")
+	nativeWin := runtime.GOOS == "windows" && runtime.GOARCH == "amd64"
+	var winePath string
+	if !nativeWin {
+		var err error
+		winePath, err = exec.LookPath("wine")
+		if err != nil {
+			t.Skip("not on windows/amd64 and wine not in PATH; skipping live Win64 execution test")
+		}
 	}
 
 	dir := t.TempDir()
@@ -241,12 +247,18 @@ func TestWin64LiveABI(t *testing.T) {
 		t.Fatalf("cross-compile windows/amd64 test exe failed: %v\n%s", err, out)
 	}
 
-	run := exec.Command(winePath, exePath, "-test.v")
-	run.Dir = dir
-	run.Env = append(os.Environ(), "WINEDEBUG=-all", "WINEPREFIX="+filepath.Join(dir, "wineprefix"))
+	var run *exec.Cmd
+	if nativeWin {
+		run = exec.Command(exePath, "-test.v")
+		run.Dir = dir
+	} else {
+		run = exec.Command(winePath, exePath, "-test.v")
+		run.Dir = dir
+		run.Env = append(os.Environ(), "WINEDEBUG=-all", "WINEPREFIX="+filepath.Join(dir, "wineprefix"))
+	}
 	out, err := run.CombinedOutput()
 	t.Logf("\n%s", out)
 	if err != nil {
-		t.Fatalf("wine execution failed: %v", err)
+		t.Fatalf("Win64 execution failed: %v", err)
 	}
 }
