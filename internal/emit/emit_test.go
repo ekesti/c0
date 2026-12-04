@@ -1,6 +1,7 @@
 package emit
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -100,6 +101,9 @@ func onStructCB(r Rect4D, m Mixed16) Rect4D { return r }
 //c0:leaf_getter field=Ascent
 type RunAscentCB func(refCon *RunMetrics) float64
 
+//c0:leaf_getter index=2
+type RunWidthArrCB func(refCon *[3]float64) float64
+
 //c0:leaf_noop
 type RunDeallocCB func(refCon *RunMetrics)
 `
@@ -116,9 +120,12 @@ import "github.com/ebitengine/purego/objc"
 
 type id = objc.ID
 
-var msgSendAddr uintptr
+var (
+	msgSendAddr      uintptr
+	msgSendStretAddr uintptr
+)
 
-//c0:objc msgSend=msgSendAddr noreenter
+//c0:objc msgSend=msgSendAddr msgSendStret=msgSendStretAddr noreenter
 type darwinObjC interface {
 	//c0:sel setViewport:
 	setViewport(enc id, vp Viewport)
@@ -186,5 +193,44 @@ type d3dContext interface {
 				t.Fatalf("go vet %s failed: %v\n%s", target, err, out)
 			}
 		})
+	}
+
+	// Verify darwin/amd64 uses msgSendStretAddr for >16B Rect4D return while darwin/arm64 uses msgSendAddr.
+	amd64Go, err := os.ReadFile(filepath.Join(dir, "zz_c0_darwin_amd64.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	arm64Go, err := os.ReadFile(filepath.Join(dir, "zz_c0_darwin_arm64.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(amd64Go, []byte("uintptr(msgSendStretAddr)")) {
+		t.Fatalf("darwin/amd64 should dispatch >16B ObjC struct return via msgSendStretAddr")
+	}
+	if bytes.Contains(arm64Go, []byte("msgSendStretAddr")) {
+		t.Fatalf("darwin/arm64 must never use msgSendStretAddr")
+	}
+}
+
+func TestObjCMissingStretFailsOnDarwinAMD64(t *testing.T) {
+	dir := t.TempDir()
+	src := `//go:build darwin
+
+package badobjc
+
+type Rect struct{ X, Y, W, H float64 }
+var msgSendAddr uintptr
+
+//c0:objc msgSend=msgSendAddr noreenter
+type api interface {
+	//c0:sel frame
+	frame(obj uintptr) Rect
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "bad.go"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := GenerateDir(dir, []abi.Target{abi.DarwinAMD64}, Options{}); err == nil {
+		t.Fatalf("expected error when msgSendStret is missing for >16B ObjC return on darwin/amd64")
 	}
 }

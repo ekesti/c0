@@ -245,7 +245,9 @@ func parseInterfaceDecl(
 	defaultNoReenter := hasFlag(attrs, "noreenter")
 	defaultErrno := hasFlag(attrs, "errno")
 	msgSendExpr := attrs["msgSend"]
+	msgSendStretExpr := attrs["msgSendStret"]
 	msgSendSuperExpr := attrs["msgSendSuper"]
+	msgSendSuperStretExpr := attrs["msgSendSuperStret"]
 	if conv == abi.ConvObjC && msgSendExpr == "" {
 		return fmt.Errorf("//c0:objc requires msgSend=<expr>")
 	}
@@ -360,8 +362,10 @@ func parseInterfaceDecl(
 					return fmt.Errorf("method %s: super requires msgSendSuper=<expr> on //c0:objc", mName)
 				}
 				cs.FnExpr = msgSendSuperExpr
+				cs.FnStretExpr = msgSendSuperStretExpr
 			} else {
 				cs.FnExpr = msgSendExpr
+				cs.FnStretExpr = msgSendStretExpr
 			}
 			selName := mAttrs["sel"]
 			selVar := mAttrs["selVar"]
@@ -470,8 +474,12 @@ func parseLeafGetterDecl(
 		return fmt.Errorf("//c0:leaf_getter must annotate a func type")
 	}
 	fieldName := attrs["field"]
-	if fieldName == "" {
-		return fmt.Errorf("//c0:leaf_getter requires field=<FieldName>")
+	indexStr := attrs["index"]
+	if fieldName == "" && indexStr == "" {
+		return fmt.Errorf("//c0:leaf_getter requires field=<FieldName> or index=<N>")
+	}
+	if fieldName != "" && indexStr != "" {
+		return fmt.Errorf("//c0:leaf_getter cannot specify both field and index")
 	}
 	obj := tpkg.Scope().Lookup(ts.Name.Name)
 	if obj == nil {
@@ -482,31 +490,53 @@ func parseLeafGetterDecl(
 		return fmt.Errorf("type %s is not a func signature", ts.Name.Name)
 	}
 	if sig.Params().Len() != 1 {
-		return fmt.Errorf("//c0:leaf_getter must take exactly 1 pointer-to-struct parameter")
+		return fmt.Errorf("//c0:leaf_getter must take exactly 1 pointer parameter")
 	}
 	ptrType, ok := sig.Params().At(0).Type().Underlying().(*types.Pointer)
 	if !ok {
-		return fmt.Errorf("//c0:leaf_getter parameter must be a pointer to struct")
+		return fmt.Errorf("//c0:leaf_getter parameter must be a pointer to struct or array")
 	}
-	st, ok := ptrType.Elem().Underlying().(*types.Struct)
-	if !ok {
-		return fmt.Errorf("//c0:leaf_getter parameter element must be a struct")
-	}
-	stABI, err := toABIType(ptrType.Elem(), sizes)
-	if err != nil {
-		return err
-	}
+
 	var fieldOff int64 = -1
 	var fieldABI *abi.Type
-	for _, f := range stABI.Fields {
-		if f.Name == fieldName {
-			fieldOff = f.Offset
-			fieldABI = f.Type
-			break
+	if indexStr != "" {
+		idx, err := strconv.Atoi(indexStr)
+		if err != nil || idx < 0 {
+			return fmt.Errorf("invalid index %q", indexStr)
 		}
-	}
-	if fieldOff < 0 {
-		return fmt.Errorf("struct %s has no field %q", st.String(), fieldName)
+		arrType, ok := ptrType.Elem().Underlying().(*types.Array)
+		if !ok {
+			return fmt.Errorf("//c0:leaf_getter index= requires pointer to array")
+		}
+		if int64(idx) >= arrType.Len() {
+			return fmt.Errorf("index %d out of range for array length %d", idx, arrType.Len())
+		}
+		elemABI, err := toABIType(arrType.Elem(), sizes)
+		if err != nil {
+			return err
+		}
+		fieldOff = int64(idx) * elemABI.Size
+		fieldABI = elemABI
+		fieldName = fmt.Sprintf("[%d]", idx)
+	} else {
+		st, ok := ptrType.Elem().Underlying().(*types.Struct)
+		if !ok {
+			return fmt.Errorf("//c0:leaf_getter field= requires pointer to struct")
+		}
+		stABI, err := toABIType(ptrType.Elem(), sizes)
+		if err != nil {
+			return err
+		}
+		for _, f := range stABI.Fields {
+			if f.Name == fieldName {
+				fieldOff = f.Offset
+				fieldABI = f.Type
+				break
+			}
+		}
+		if fieldOff < 0 {
+			return fmt.Errorf("struct %s has no field %q", st.String(), fieldName)
+		}
 	}
 
 	res, err := extractResult(fset, ft.Results, sig.Results(), sizes, fileImports, neededImports)

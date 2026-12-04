@@ -142,7 +142,9 @@ func emitGo(pkg *spec.Package, callPlans []*abi.CallPlan, cbPlans []*abi.Callbac
 	// Emit Go->C/ObjC/COM call wrappers.
 	for i, c := range pkg.Calls {
 		plan := callPlans[i]
-		emitCallGo(&b, c, plan)
+		if err := emitCallGo(&b, pkg.Target, c, plan); err != nil {
+			return nil, err
+		}
 	}
 
 	// Emit C->Go callbacks.
@@ -172,9 +174,22 @@ func emitGo(pkg *spec.Package, callPlans []*abi.CallPlan, cbPlans []*abi.Callbac
 	return formatted, nil
 }
 
-func emitCallGo(b *bytes.Buffer, c spec.CallSpec, plan *abi.CallPlan) {
+func emitCallGo(b *bytes.Buffer, target abi.Target, c spec.CallSpec, plan *abi.CallPlan) error {
 	frameType := "_c0_frame_" + c.Name
 	abi0Var := "_c0_" + c.Name + "_abi0"
+
+	// Validate darwin/amd64 objc_msgSend_stret requirement for indirect (>16B) struct returns.
+	fnExpr := c.FnExpr
+	if c.Conv == abi.ConvObjC && target == abi.DarwinAMD64 && plan.Result.Mode == abi.RetIndirect {
+		if c.FnStretExpr == "" {
+			attr := "msgSendStret"
+			if c.ObjCSuper {
+				attr = "msgSendSuperStret"
+			}
+			return fmt.Errorf("objc method %s returns >16B struct (%s) on darwin/amd64: requires %s=<expr> on //c0:objc", c.Name, c.Result.GoType, attr)
+		}
+		fnExpr = c.FnStretExpr
+	}
 
 	fmt.Fprintf(b, "type %s struct {\n", frameType)
 	b.WriteString("\t_ structs.HostLayout\n")
@@ -228,7 +243,7 @@ func emitCallGo(b *bytes.Buffer, c spec.CallSpec, plan *abi.CallPlan) {
 	case c.ExplicitFn:
 		fmt.Fprintf(b, "\tf.fn = %s\n", c.GoParams[0].Name)
 	default:
-		fmt.Fprintf(b, "\tf.fn = uintptr(%s)\n", c.FnExpr)
+		fmt.Fprintf(b, "\tf.fn = uintptr(%s)\n", fnExpr)
 	}
 
 	// Populate argument fields.
@@ -287,7 +302,7 @@ func emitCallGo(b *bytes.Buffer, c spec.CallSpec, plan *abi.CallPlan) {
 		}
 	}
 	b.WriteString("}\n\n")
-	_ = plan
+	return nil
 }
 
 func emitCgocallbackGo(b *bytes.Buffer, cb spec.CallbackSpec, _ *abi.CallbackPlan) {
