@@ -7,7 +7,6 @@ type Package struct {
 	Name        string
 	Dir         string
 	Target      abi.Target
-	SourceFile  string // Base name of primary spec file (used to name generated files)
 	Imports     []ImportSpec
 	Calls       []CallSpec
 	Callbacks   []CallbackSpec

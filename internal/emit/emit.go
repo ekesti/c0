@@ -1,6 +1,7 @@
 package emit
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -33,12 +34,8 @@ func GenerateTarget(pkg *spec.Package, opts Options) ([]OutputFile, error) {
 
 	callPlans := make([]*abi.CallPlan, len(pkg.Calls))
 	for i, c := range pkg.Calls {
-		abiParams := make([]*abi.Type, len(c.Params))
-		for j, p := range c.Params {
-			abiParams[j] = p.ABI
-		}
 		plan, err := abi.LowerCall(pkg.Target, c.Conv, abi.Signature{
-			Params:       abiParams,
+			Params:       paramABITypes(c.Params),
 			Result:       c.Result.ABI,
 			CaptureErrno: c.CaptureErrno,
 		})
@@ -50,12 +47,8 @@ func GenerateTarget(pkg *spec.Package, opts Options) ([]OutputFile, error) {
 
 	cbPlans := make([]*abi.CallbackPlan, len(pkg.Callbacks))
 	for i, cb := range pkg.Callbacks {
-		abiParams := make([]*abi.Type, len(cb.Params))
-		for j, p := range cb.Params {
-			abiParams[j] = p.ABI
-		}
 		plan, err := abi.LowerCallback(pkg.Target, cb.Conv, abi.Signature{
-			Params: abiParams,
+			Params: paramABITypes(cb.Params),
 			Result: cb.Result.ABI,
 		})
 		if err != nil {
@@ -65,7 +58,7 @@ func GenerateTarget(pkg *spec.Package, opts Options) ([]OutputFile, error) {
 	}
 
 	tag := pkg.Target.OS + "_" + pkg.Target.Arch
-	goSrc, err := emitGo(pkg, callPlans, cbPlans)
+	goSrc, err := emitGo(pkg, callPlans)
 	if err != nil {
 		return nil, fmt.Errorf("emit go (%s): %w", pkg.Target, err)
 	}
@@ -73,14 +66,11 @@ func GenerateTarget(pkg *spec.Package, opts Options) ([]OutputFile, error) {
 	var asmSrc []byte
 	switch {
 	case pkg.Target.IsAMD64():
-		asmSrc, err = emitAMD64Asm(pkg, callPlans, cbPlans)
+		asmSrc = emitAMD64Asm(pkg, callPlans, cbPlans)
 	case pkg.Target.IsARM64():
-		asmSrc, err = emitARM64Asm(pkg, callPlans, cbPlans)
+		asmSrc = emitARM64Asm(pkg, callPlans, cbPlans)
 	default:
 		return nil, fmt.Errorf("unsupported arch %s", pkg.Target.Arch)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("emit asm (%s): %w", pkg.Target, err)
 	}
 
 	out := []OutputFile{
@@ -135,6 +125,14 @@ func GenerateDir(dir string, targets []abi.Target, opts Options) ([]string, erro
 	return written, nil
 }
 
+func paramABITypes(params []spec.Param) []*abi.Type {
+	out := make([]*abi.Type, len(params))
+	for i, p := range params {
+		out[i] = p.ABI
+	}
+	return out
+}
+
 // winCallbackUsesSyscallThunk reports whether a Windows callback can be
 // implemented as a lightweight register-shuffle thunk around syscall.NewCallback
 // (no structs, <=8 scalar/float params, void or scalar/float return).
@@ -148,4 +146,17 @@ func winCallbackUsesSyscallThunk(cb spec.CallbackSpec) bool {
 		}
 	}
 	return cb.Result.ABI.IsVoid() || cb.Result.ABI.IsScalar()
+}
+
+func emitAsmHeader(b *bytes.Buffer, abi0, sym, flags, frame string) {
+	fmt.Fprintf(b, "GLOBL %s(SB), NOPTR|RODATA, $8\n", abi0)
+	fmt.Fprintf(b, "DATA  %s(SB)/8, $%s(SB)\n", abi0, sym)
+	fmt.Fprintf(b, "TEXT  %s(SB), %s, %s\n", sym, flags, frame)
+}
+
+func alignUp64(v, align int64) int64 {
+	if align <= 1 {
+		return v
+	}
+	return (v + align - 1) &^ (align - 1)
 }

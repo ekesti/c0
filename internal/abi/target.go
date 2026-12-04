@@ -1,6 +1,9 @@
 package abi
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // Target identifies a supported OS and CPU architecture pair.
 type Target struct {
@@ -48,14 +51,11 @@ var (
 	}
 )
 
-func (t Target) String() string { return t.OS + "/" + t.Arch }
-func (t Target) PtrSize() int64 { return 8 }
-func (t Target) IsAMD64() bool  { return t.Arch == "amd64" }
-func (t Target) IsARM64() bool  { return t.Arch == "arm64" }
-func (t Target) IsDarwin() bool { return t.OS == "darwin" }
-func (t Target) IsWindows() bool {
-	return t.OS == "windows"
-}
+func (t Target) String() string  { return t.OS + "/" + t.Arch }
+func (t Target) IsAMD64() bool   { return t.Arch == "amd64" }
+func (t Target) IsARM64() bool   { return t.Arch == "arm64" }
+func (t Target) IsDarwin() bool  { return t.OS == "darwin" }
+func (t Target) IsWindows() bool { return t.OS == "windows" }
 
 func (t Target) Validate() error {
 	switch t {
@@ -64,4 +64,34 @@ func (t Target) Validate() error {
 	default:
 		return fmt.Errorf("abi: unsupported target %s", t)
 	}
+}
+
+// ParseTarget parses a single "os/arch" string into a validated Target.
+func ParseTarget(s string) (Target, error) {
+	osName, archName, ok := strings.Cut(strings.TrimSpace(s), "/")
+	if !ok {
+		return Target{}, fmt.Errorf("invalid target %q (want os/arch)", s)
+	}
+	t := Target{OS: osName, Arch: archName}
+	if err := t.Validate(); err != nil {
+		return Target{}, err
+	}
+	return t, nil
+}
+
+// ParseTargetList parses a comma-separated list of "os/arch" targets, deduplicating in order.
+func ParseTargetList(list string) ([]Target, error) {
+	var out []Target
+	seen := make(map[Target]bool)
+	for part := range strings.SplitSeq(list, ",") {
+		t, err := ParseTarget(part)
+		if err != nil {
+			return nil, err
+		}
+		if !seen[t] {
+			seen[t] = true
+			out = append(out, t)
+		}
+	}
+	return out, nil
 }

@@ -230,21 +230,7 @@ func mergeSysVClass(a, b sysvClass) sysvClass {
 	return sysvSSE
 }
 
-// pieceWidth returns the exact transfer width (1, 2, 4, or 8) for a chunk
-// starting at offset off within a value of totalSize bytes.
+// pieceWidth returns the byte width (1..8) for a chunk starting at offset off.
 func pieceWidth(totalSize, off int64) int64 {
-	rem := totalSize - off
-	if rem >= 8 {
-		return 8
-	}
-	switch rem {
-	case 1, 2, 4:
-		return rem
-	case 3:
-		// 3-byte remainder: caller/emitter handles via 2+1 or 4 within aligned struct;
-		// round up to 4 when totalSize >= 4, or handle byte-by-byte via exact rem.
-		return 3
-	default:
-		return rem
-	}
+	return min(totalSize-off, 8)
 }

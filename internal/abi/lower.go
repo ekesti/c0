@@ -145,15 +145,12 @@ type RetLoc struct {
 // FrameLayout describes the Go-side call/callback frame struct offsets and the
 // assembly stub's stack allocation on the g0/C stack.
 type FrameLayout struct {
-	FnOff         int64   // Offset of fn uintptr in Go call frame (0 for CallPlan, -1 for CallbackPlan)
 	ParamOffs     []int64 // Offset of each param in Go frame
 	RetOff        int64   // Offset of return value in Go frame (-1 if void)
 	ErrnoOff      int64   // Offset of errno uintptr in Go frame (-1 if unused)
 	FrameSize     int64   // Total byte size of Go frame struct
 	ShadowBytes   int64   // 32 on Win64 amd64, 0 elsewhere
 	StackArgBytes int64   // Outbound stack args region size (after shadow space)
-	CopyAreaOff   int64   // Offset on asm stack where PassIndirect copies live
-	CopyAreaBytes int64   // Total bytes of PassIndirect copies
 	SavedFrameOff int64   // Offset on asm stack storing &frame across CALL
 	AsmFrameSize  int64   // 16-byte aligned total asm stack allocation
 }
@@ -187,34 +184,10 @@ type Signature struct {
 
 // LowerCall computes the complete ABI plan for a Go->C call on target.
 func LowerCall(target Target, conv CallConv, sig Signature) (*CallPlan, error) {
-	if err := target.Validate(); err != nil {
+	params, retLoc, stackBytes, numXMM, res, err := lowerRaw(target, conv, sig)
+	if err != nil {
 		return nil, err
 	}
-	res := sig.Result
-	if res == nil {
-		res = VoidType()
-	}
-	if err := validateSig(target, conv, sig.Params, res); err != nil {
-		return nil, err
-	}
-
-	var (
-		params     []ParamLoc
-		retLoc     RetLoc
-		stackBytes int64
-		numXMM     int
-	)
-	switch {
-	case target.IsAMD64() && !target.IsWindows():
-		params, retLoc, stackBytes, numXMM = lowerSysVAMD64(sig.Params, res)
-	case target.IsAMD64() && target.IsWindows():
-		params, retLoc, stackBytes = lowerWin64AMD64(conv, sig.Params, res)
-	case target.IsARM64():
-		params, retLoc, stackBytes = lowerAAPCS64(target, sig.Params, res)
-	default:
-		return nil, fmt.Errorf("abi: unsupported target %s", target)
-	}
-
 	frame := computeCallFrame(target, sig.Params, res, sig.CaptureErrno, params, stackBytes)
 	return &CallPlan{
 		Target:       target,
@@ -229,34 +202,11 @@ func LowerCall(target Target, conv CallConv, sig Signature) (*CallPlan, error) {
 
 // LowerCallback computes the complete ABI plan for a C->Go callback on target.
 func LowerCallback(target Target, conv CallConv, sig Signature) (*CallbackPlan, error) {
-	if err := target.Validate(); err != nil {
+	params, retLoc, stackBytes, _, res, err := lowerRaw(target, conv, sig)
+	if err != nil {
 		return nil, err
 	}
-	res := sig.Result
-	if res == nil {
-		res = VoidType()
-	}
-	if err := validateSig(target, conv, sig.Params, res); err != nil {
-		return nil, err
-	}
-
-	var (
-		params     []ParamLoc
-		retLoc     RetLoc
-		stackBytes int64
-	)
-	switch {
-	case target.IsAMD64() && !target.IsWindows():
-		params, retLoc, stackBytes, _ = lowerSysVAMD64(sig.Params, res)
-	case target.IsAMD64() && target.IsWindows():
-		params, retLoc, stackBytes = lowerWin64AMD64(conv, sig.Params, res)
-	case target.IsARM64():
-		params, retLoc, stackBytes = lowerAAPCS64(target, sig.Params, res)
-	default:
-		return nil, fmt.Errorf("abi: unsupported target %s", target)
-	}
-
-	frame := computeCallbackFrame(sig.Params, res, stackBytes)
+	frame := layoutGoFrame(0, 1, sig.Params, res, false, stackBytes)
 	return &CallbackPlan{
 		Target: target,
 		Conv:   conv,
@@ -264,6 +214,30 @@ func LowerCallback(target Target, conv CallConv, sig Signature) (*CallbackPlan, 
 		Result: retLoc,
 		Frame:  frame,
 	}, nil
+}
+
+func lowerRaw(target Target, conv CallConv, sig Signature) (params []ParamLoc, retLoc RetLoc, stackBytes int64, numXMM int, res *Type, err error) {
+	if err = target.Validate(); err != nil {
+		return nil, RetLoc{}, 0, 0, nil, err
+	}
+	res = sig.Result
+	if res == nil {
+		res = VoidType()
+	}
+	if err = validateSig(target, conv, sig.Params, res); err != nil {
+		return nil, RetLoc{}, 0, 0, nil, err
+	}
+	switch {
+	case target.IsAMD64() && !target.IsWindows():
+		params, retLoc, stackBytes, numXMM = lowerSysVAMD64(sig.Params, res)
+	case target.IsAMD64() && target.IsWindows():
+		params, retLoc, stackBytes = lowerWin64AMD64(conv, sig.Params, res)
+	case target.IsARM64():
+		params, retLoc, stackBytes = lowerAAPCS64(target, sig.Params, res)
+	default:
+		return nil, RetLoc{}, 0, 0, nil, fmt.Errorf("abi: unsupported target %s", target)
+	}
+	return params, retLoc, stackBytes, numXMM, res, nil
 }
 
 func validateSig(target Target, conv CallConv, params []*Type, res *Type) error {
@@ -290,25 +264,16 @@ func validateSig(target Target, conv CallConv, params []*Type, res *Type) error 
 	return nil
 }
 
-// computeCallFrame computes the Go frame struct offsets (matching structs.HostLayout)
-// and the g0-stack layout for the generated .s stub.
-func computeCallFrame(target Target, params []*Type, res *Type, captureErrno bool, locs []ParamLoc, stackArgBytes int64) FrameLayout {
+// layoutGoFrame computes Go structs.HostLayout offsets for a call or callback frame.
+func layoutGoFrame(startOff, minAlign int64, params []*Type, res *Type, captureErrno bool, stackArgBytes int64) FrameLayout {
 	fl := FrameLayout{
-		FnOff:         0,
 		ParamOffs:     make([]int64, len(params)),
 		RetOff:        -1,
 		ErrnoOff:      -1,
 		StackArgBytes: stackArgBytes,
 	}
-
-	// Go struct layout:
-	//   _ structs.HostLayout
-	//   fn uintptr
-	//   a0 T0; a1 T1; ...
-	//   ret R       (if !void)
-	//   errno uintptr (if captureErrno)
-	off := int64(8) // fn uintptr at offset 0
-	maxAlign := int64(8)
+	off := startOff
+	maxAlign := minAlign
 	for i, p := range params {
 		if p.Align > maxAlign {
 			maxAlign = p.Align
@@ -330,75 +295,45 @@ func computeCallFrame(target Target, params []*Type, res *Type, captureErrno boo
 		fl.ErrnoOff = off
 		off += 8
 	}
+	if off == 0 {
+		off = 8
+	}
 	fl.FrameSize = alignUp(off, maxAlign)
+	return fl
+}
+
+// computeCallFrame computes the Go call frame offsets (starting after fn uintptr at 0)
+// and the g0-stack layout for the generated .s stub.
+func computeCallFrame(target Target, params []*Type, res *Type, captureErrno bool, locs []ParamLoc, stackArgBytes int64) FrameLayout {
+	fl := layoutGoFrame(8, 8, params, res, captureErrno, stackArgBytes)
 
 	// Outbound g0-stack layout for the .s stub:
 	//   [0 .. ShadowBytes)                      : Win64 32B shadow space (0 on Unix/arm64)
 	//   [ShadowBytes .. ShadowBytes+StackArgs)  : outbound stack arguments
-	//   [CopyAreaOff .. CopyAreaOff+CopyBytes)  : PassIndirect caller copies
+	//   [copy area]                             : PassIndirect caller copies (16B aligned)
 	//   [SavedFrameOff .. SavedFrameOff+8)      : saved &frame across CALL
 	//   (ARM64 NOFRAME also reserves top 16B for STP (R29, R30))
 	if target.IsAMD64() && target.IsWindows() {
 		fl.ShadowBytes = 32
 	}
-	asmOff := fl.ShadowBytes + stackArgBytes
-	asmOff = alignUp(asmOff, 16)
-	fl.CopyAreaOff = asmOff
+	asmOff := alignUp(fl.ShadowBytes+stackArgBytes, 16)
 	for i := range locs {
 		if locs[i].Mode != PassIndirect {
 			continue
 		}
-		align := locs[i].Type.Align
-		if align < 8 {
-			align = 8
-		}
+		align := max(locs[i].Type.Align, 8)
 		asmOff = alignUp(asmOff, align)
 		locs[i].CopyOff = asmOff
 		locs[i].CopySize = locs[i].Type.Size
 		asmOff += locs[i].Type.Size
 	}
-	fl.CopyAreaBytes = asmOff - fl.CopyAreaOff
 	asmOff = alignUp(asmOff, 8)
 	fl.SavedFrameOff = asmOff
 	asmOff += 8
 
 	if target.IsARM64() {
-		// Top 16 bytes reserved for saved (R29, R30) in NOSPLIT|NOFRAME stub.
 		asmOff = alignUp(asmOff, 16) + 16
 	}
 	fl.AsmFrameSize = alignUp(asmOff, 16)
-	return fl
-}
-
-func computeCallbackFrame(params []*Type, res *Type, stackArgBytes int64) FrameLayout {
-	fl := FrameLayout{
-		FnOff:         -1,
-		ParamOffs:     make([]int64, len(params)),
-		RetOff:        -1,
-		ErrnoOff:      -1,
-		StackArgBytes: stackArgBytes,
-	}
-	var off int64
-	maxAlign := int64(1)
-	for i, p := range params {
-		if p.Align > maxAlign {
-			maxAlign = p.Align
-		}
-		off = alignUp(off, p.Align)
-		fl.ParamOffs[i] = off
-		off += p.Size
-	}
-	if !res.IsVoid() {
-		if res.Align > maxAlign {
-			maxAlign = res.Align
-		}
-		off = alignUp(off, res.Align)
-		fl.RetOff = off
-		off += res.Size
-	}
-	if off == 0 {
-		off = 8
-	}
-	fl.FrameSize = alignUp(off, maxAlign)
 	return fl
 }

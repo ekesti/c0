@@ -4,7 +4,6 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"strings"
 
 	"github.com/ekesti/c0/internal/abi"
 	"github.com/ekesti/c0/internal/emit"
@@ -25,18 +24,11 @@ func main() {
 
 	var targets []abi.Target
 	if *targetsStr != "" {
-		for part := range strings.SplitSeq(*targetsStr, ",") {
-			osName, archName, ok := strings.Cut(strings.TrimSpace(part), "/")
-			if !ok {
-				fmt.Fprintf(os.Stderr, "c0: invalid target %q (want os/arch)\n", part)
-				os.Exit(2)
-			}
-			t := abi.Target{OS: osName, Arch: archName}
-			if err := t.Validate(); err != nil {
-				fmt.Fprintf(os.Stderr, "c0: %v\n", err)
-				os.Exit(2)
-			}
-			targets = append(targets, t)
+		var err error
+		targets, err = abi.ParseTargetList(*targetsStr)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "c0: %v\n", err)
+			os.Exit(2)
 		}
 	}
 
