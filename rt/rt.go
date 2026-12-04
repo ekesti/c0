@@ -89,38 +89,60 @@ func reenterGP10(v gp10Frame) uintptr {
 	return r
 }
 
-func GP0(fn uintptr) uintptr                   { return callGP6(gp6Frame{fn: fn}) }
-func GP1(fn, a0 uintptr) uintptr               { return callGP6(gp6Frame{fn: fn, a: [6]uintptr{a0}}) }
-func GP2(fn, a0, a1 uintptr) uintptr           { return callGP6(gp6Frame{fn: fn, a: [6]uintptr{a0, a1}}) }
-func GP3(fn, a0, a1, a2 uintptr) uintptr       { return callGP6(gp6Frame{fn: fn, a: [6]uintptr{a0, a1, a2}}) }
-func GP4(fn, a0, a1, a2, a3 uintptr) uintptr   { return callGP6(gp6Frame{fn: fn, a: [6]uintptr{a0, a1, a2, a3}}) }
+func GP0(fn uintptr) uintptr { return callGP6(gp6Frame{fn: fn}) }
+func GP1(fn, a0 uintptr) uintptr { return callGP6(gp6Frame{fn: fn, a: [6]uintptr{a0}}) }
+
+func GP2(fn, a0, a1 uintptr) uintptr { return callGP6(gp6Frame{fn: fn, a: [6]uintptr{a0, a1}}) }
+
+func GP3(fn, a0, a1, a2 uintptr) uintptr { return callGP6(gp6Frame{fn: fn, a: [6]uintptr{a0, a1, a2}}) }
+
+func GP4(fn, a0, a1, a2, a3 uintptr) uintptr {
+	return callGP6(gp6Frame{fn: fn, a: [6]uintptr{a0, a1, a2, a3}})
+}
+
 func GP7(fn, a0, a1, a2, a3, a4, a5, a6 uintptr) uintptr {
 	return callGP10(gp10Frame{fn: fn, a: [10]uintptr{a0, a1, a2, a3, a4, a5, a6}})
 }
+
 func GP8(fn, a0, a1, a2, a3, a4, a5, a6, a7 uintptr) uintptr {
 	return callGP10(gp10Frame{fn: fn, a: [10]uintptr{a0, a1, a2, a3, a4, a5, a6, a7}})
 }
+
 func GP9(fn, a0, a1, a2, a3, a4, a5, a6, a7, a8 uintptr) uintptr {
 	return callGP10(gp10Frame{fn: fn, a: [10]uintptr{a0, a1, a2, a3, a4, a5, a6, a7, a8}})
 }
+
 func GP10(fn, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9 uintptr) uintptr {
 	return callGP10(gp10Frame{fn: fn, a: [10]uintptr{a0, a1, a2, a3, a4, a5, a6, a7, a8, a9}})
 }
 
-func ReenterGP0(fn uintptr) uintptr                 { return reenterGP6(gp6Frame{fn: fn}) }
-func ReenterGP1(fn, a0 uintptr) uintptr             { return reenterGP6(gp6Frame{fn: fn, a: [6]uintptr{a0}}) }
-func ReenterGP2(fn, a0, a1 uintptr) uintptr         { return reenterGP6(gp6Frame{fn: fn, a: [6]uintptr{a0, a1}}) }
-func ReenterGP3(fn, a0, a1, a2 uintptr) uintptr     { return reenterGP6(gp6Frame{fn: fn, a: [6]uintptr{a0, a1, a2}}) }
-func ReenterGP4(fn, a0, a1, a2, a3 uintptr) uintptr { return reenterGP6(gp6Frame{fn: fn, a: [6]uintptr{a0, a1, a2, a3}}) }
+func ReenterGP0(fn uintptr) uintptr { return reenterGP6(gp6Frame{fn: fn}) }
+func ReenterGP1(fn, a0 uintptr) uintptr { return reenterGP6(gp6Frame{fn: fn, a: [6]uintptr{a0}}) }
+
+func ReenterGP2(fn, a0, a1 uintptr) uintptr {
+	return reenterGP6(gp6Frame{fn: fn, a: [6]uintptr{a0, a1}})
+}
+
+func ReenterGP3(fn, a0, a1, a2 uintptr) uintptr {
+	return reenterGP6(gp6Frame{fn: fn, a: [6]uintptr{a0, a1, a2}})
+}
+
+func ReenterGP4(fn, a0, a1, a2, a3 uintptr) uintptr {
+	return reenterGP6(gp6Frame{fn: fn, a: [6]uintptr{a0, a1, a2, a3}})
+}
+
 func ReenterGP7(fn, a0, a1, a2, a3, a4, a5, a6 uintptr) uintptr {
 	return reenterGP10(gp10Frame{fn: fn, a: [10]uintptr{a0, a1, a2, a3, a4, a5, a6}})
 }
+
 func ReenterGP8(fn, a0, a1, a2, a3, a4, a5, a6, a7 uintptr) uintptr {
 	return reenterGP10(gp10Frame{fn: fn, a: [10]uintptr{a0, a1, a2, a3, a4, a5, a6, a7}})
 }
+
 func ReenterGP9(fn, a0, a1, a2, a3, a4, a5, a6, a7, a8 uintptr) uintptr {
 	return reenterGP10(gp10Frame{fn: fn, a: [10]uintptr{a0, a1, a2, a3, a4, a5, a6, a7, a8}})
 }
+
 func ReenterGP10(fn, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9 uintptr) uintptr {
 	return reenterGP10(gp10Frame{fn: fn, a: [10]uintptr{a0, a1, a2, a3, a4, a5, a6, a7, a8, a9}})
 }

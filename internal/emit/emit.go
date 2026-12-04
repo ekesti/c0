@@ -28,10 +28,10 @@ type OutputFile struct {
 type regBankKind uint8
 
 const (
-	regBankNone regBankKind = iota
-	regBankGP               // C/ObjC: 0..10 GP scalar args, void or GP scalar ret (via c0/rt.GP0..10)
-	regBankCOMGP            // Windows COM: 1..10 GP scalar args, void or GP scalar ret (via c0/rt.COMGP1..10)
-	regBankGPFP             // Unix C/ObjC: 0..6 GP + 0..8 FP scalar args (via c0/rt.GPFP)
+	regBankNone  regBankKind = iota
+	regBankGP                // C/ObjC: 0..10 GP scalar args, void or GP scalar ret (via c0/rt.GP0..10)
+	regBankCOMGP             // Windows COM: 1..10 GP scalar args, void or GP scalar ret (via c0/rt.COMGP1..10)
+	regBankGPFP              // Unix C/ObjC: 0..6 GP + 0..8 FP scalar args (via c0/rt.GPFP)
 )
 
 type regBankPlan struct {
