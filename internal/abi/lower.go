@@ -165,7 +165,7 @@ type CallPlan struct {
 	Params       []ParamLoc
 	Result       RetLoc
 	Frame        FrameLayout
-	NumXMMRegs   int  // SysV AMD64 variadic AL count
+	NumXMMRegs   int // SysV AMD64 variadic AL count
 	CaptureErrno bool
 }
 
