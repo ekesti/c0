@@ -218,6 +218,55 @@ func TestAAPCS64Lowering(t *testing.T) {
 		t.Fatalf("linux/arm64 int32 stack offs = %d,%d, want 0,8",
 			linuxPlan.Params[8].Pieces[0].StackOff, linuxPlan.Params[9].Pieces[0].StackOff)
 	}
+
+	// 4. DarwinPCS non-HFA composites <= 16B still align to 8B on the stack and occupy
+	//    8B-multiple slots, while scalars and HFAs pack to natural alignment.
+	s6 := StructType("S6", []Field{
+		{Name: "A", Type: Int32Type()},
+		{Name: "B", Type: Int16Type()},
+	})
+	tiny := StructType("Tiny2", []Field{
+		{Name: "A", Type: Int8Type()},
+		{Name: "B", Type: Int8Type()},
+	})
+	compParams := make([]*Type, 0, 12)
+	for range 8 {
+		compParams = append(compParams, Uint64Type())
+	}
+	compParams = append(compParams, Int32Type(), s6, tiny, Int32Type())
+	compPlan, err := LowerCall(DarwinARM64, ConvC, Signature{Params: compParams})
+	if err != nil {
+		t.Fatalf("darwin composite stack alignment: %v", err)
+	}
+	if got := []int64{
+		compPlan.Params[8].Pieces[0].StackOff,
+		compPlan.Params[9].Pieces[0].StackOff,
+		compPlan.Params[10].Pieces[0].StackOff,
+		compPlan.Params[11].Pieces[0].StackOff,
+	}; got[0] != 0 || got[1] != 8 || got[2] != 16 || got[3] != 24 {
+		t.Fatalf("darwin/arm64 mixed scalar+composite stack offs = %v, want [0 8 16 24]", got)
+	}
+
+	// HFA spilled after a sub-word scalar packs at its natural 4-byte alignment on DarwinPCS.
+	hfaParams := make([]*Type, 0, 18)
+	for range 8 {
+		hfaParams = append(hfaParams, Uint64Type())
+	}
+	for range 8 {
+		hfaParams = append(hfaParams, Float32Type())
+	}
+	hfaParams = append(hfaParams, Int8Type(), frameRateRangeType(), Int32Type())
+	hfaPlan, err := LowerCall(DarwinARM64, ConvC, Signature{Params: hfaParams})
+	if err != nil {
+		t.Fatalf("darwin HFA stack packing: %v", err)
+	}
+	if got := []int64{
+		hfaPlan.Params[16].Pieces[0].StackOff,
+		hfaPlan.Params[17].Pieces[0].StackOff,
+		hfaPlan.Params[18].Pieces[0].StackOff,
+	}; got[0] != 0 || got[1] != 4 || got[2] != 16 {
+		t.Fatalf("darwin/arm64 int8+HFA12+int32 stack offs = %v, want [0 4 16]", got)
+	}
 }
 
 func TestWin64AMD64Lowering(t *testing.T) {

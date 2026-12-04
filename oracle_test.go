@@ -642,8 +642,8 @@ func TestOracleDifferentialFuzzer(t *testing.T) {
 	pool := []fuzzType{
 		{
 			goName: "int8", cName: "int8_t",
-			cExpr:  func(v string) string { return fmt.Sprintf("(uint64_t)(uint8_t)(%s)", v) },
-			goExpr: func(v string) string { return fmt.Sprintf("uint64(uint8(%s))", v) },
+			cExpr:  func(v string) string { return fmt.Sprintf("(uint64_t)(int64_t)(%s)", v) },
+			goExpr: func(v string) string { return fmt.Sprintf("uint64(int64(%s))", v) },
 			cMake:  func(s uint64) string { return fmt.Sprintf("(int8_t)(%d)", int8(s)) },
 			goMake: func(s uint64) string { return fmt.Sprintf("int8(%d)", int8(s)) },
 		},

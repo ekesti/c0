@@ -76,7 +76,12 @@ func emitAMD64CallStub(b *bytes.Buffer, target abi.Target, c spec.CallSpec, plan
 			if !pc.OnStack {
 				continue
 			}
-			emitAMD64LoadPieceToGP(b, "R11", baseOff+pc.Offset, pc.Size, "R10", "AX")
+			if pl.Type.IsInteger() && pc.Size < 4 {
+				emitAMD64LoadPieceToGP(b, "R11", baseOff+pc.Offset, pc.Size, pl.Type.IsSignedSubWord(), "R10", "AX")
+				emitAMD64StoreGPToMem(b, "R10", "SP", pc.StackOff, 4)
+				continue
+			}
+			emitAMD64LoadPieceToGP(b, "R11", baseOff+pc.Offset, pc.Size, false, "R10", "AX")
 			emitAMD64StoreGPToMem(b, "R10", "SP", pc.StackOff, pc.Size)
 		}
 	}
@@ -90,6 +95,7 @@ func emitAMD64CallStub(b *bytes.Buffer, target abi.Target, c spec.CallSpec, plan
 			}
 			continue
 		}
+		signExt := pl.Type.IsSignedSubWord()
 		for _, pc := range pl.Pieces {
 			if pc.OnStack {
 				continue
@@ -97,7 +103,7 @@ func emitAMD64CallStub(b *bytes.Buffer, target abi.Target, c spec.CallSpec, plan
 			if pc.Reg.IsFP() {
 				emitAMD64LoadPieceToFP(b, "R11", baseOff+pc.Offset, pc.Size, pc.Reg.String())
 			} else {
-				emitAMD64LoadPieceToGP(b, "R11", baseOff+pc.Offset, pc.Size, pc.Reg.String(), "AX")
+				emitAMD64LoadPieceToGP(b, "R11", baseOff+pc.Offset, pc.Size, signExt, pc.Reg.String(), "AX")
 			}
 		}
 	}
@@ -194,7 +200,7 @@ func emitSysVAMD64CBStub(b *bytes.Buffer, cb spec.CallbackSpec, plan *abi.Callba
 		dstBase := fl.ParamOffs[i]
 		for _, pc := range pl.Pieces {
 			if pc.OnStack {
-				emitAMD64LoadPieceToGP(b, "SP", inStackBase+pc.StackOff, pc.Size, "R10", "R11")
+				emitAMD64LoadPieceToGP(b, "SP", inStackBase+pc.StackOff, pc.Size, false, "R10", "R11")
 				emitAMD64StoreGPToMem(b, "R10", "SP", dstBase+pc.Offset, pc.Size)
 			} else if pc.Reg.IsFP() {
 				emitAMD64StoreFPToMem(b, pc.Reg.String(), "SP", dstBase+pc.Offset, pc.Size)
@@ -215,11 +221,12 @@ func emitSysVAMD64CBStub(b *bytes.Buffer, cb spec.CallbackSpec, plan *abi.Callba
 	// Marshal return value back to C ABI.
 	switch plan.Result.Mode {
 	case abi.RetDirect:
+		signExt := plan.Result.Type.IsSignedSubWord()
 		for _, pc := range plan.Result.Pieces {
 			if pc.Reg.IsFP() {
 				emitAMD64LoadPieceToFP(b, "SP", fl.RetOff+pc.Offset, pc.Size, pc.Reg.String())
 			} else {
-				emitAMD64LoadPieceToGP(b, "SP", fl.RetOff+pc.Offset, pc.Size, pc.Reg.String(), "R10")
+				emitAMD64LoadPieceToGP(b, "SP", fl.RetOff+pc.Offset, pc.Size, signExt, pc.Reg.String(), "R10")
 			}
 		}
 	case abi.RetIndirect:
@@ -330,7 +337,7 @@ func emitWin64GeneralCBStub(b *bytes.Buffer, cb spec.CallbackSpec, plan *abi.Cal
 		}
 		for _, pc := range pl.Pieces {
 			if pc.OnStack {
-				emitAMD64LoadPieceToGP(b, "SP", inStackBase+pc.StackOff, pc.Size, "R10", "R11")
+				emitAMD64LoadPieceToGP(b, "SP", inStackBase+pc.StackOff, pc.Size, false, "R10", "R11")
 				emitAMD64StoreGPToMem(b, "R10", "SP", dstBase+pc.Offset, pc.Size)
 			} else if pc.Reg.IsFP() {
 				emitAMD64StoreFPToMem(b, pc.Reg.String(), "SP", dstBase+pc.Offset, pc.Size)
@@ -356,7 +363,7 @@ func emitWin64GeneralCBStub(b *bytes.Buffer, cb spec.CallbackSpec, plan *abi.Cal
 		if pc.Reg.IsFP() {
 			emitAMD64LoadPieceToFP(b, "SP", cbFrameOff+fl.RetOff, pc.Size, pc.Reg.String())
 		} else {
-			emitAMD64LoadPieceToGP(b, "SP", cbFrameOff+fl.RetOff, pc.Size, pc.Reg.String(), "R10")
+			emitAMD64LoadPieceToGP(b, "SP", cbFrameOff+fl.RetOff, pc.Size, plan.Result.Type.IsSignedSubWord(), pc.Reg.String(), "R10")
 		}
 	case abi.RetIndirect:
 		fmt.Fprintf(b, "\tMOVQ %d(SP), AX\n", savedSretOff)
@@ -385,7 +392,7 @@ func emitAMD64LeafGetter(b *bytes.Buffer, target abi.Target, lg spec.LeafGetterS
 	if lg.Result.ABI.IsFloat() {
 		emitAMD64LoadPieceToFP(b, baseReg, lg.FieldOffset, lg.Result.ABI.Size, "X0")
 	} else {
-		emitAMD64LoadPieceToGP(b, baseReg, lg.FieldOffset, lg.Result.ABI.Size, "AX", "R10")
+		emitAMD64LoadPieceToGP(b, baseReg, lg.FieldOffset, lg.Result.ABI.Size, lg.Result.ABI.IsSignedSubWord(), "AX", "R10")
 	}
 	b.WriteString("\tRET\n\n")
 }
@@ -399,12 +406,20 @@ func emitAMD64LeafNoop(b *bytes.Buffer, ln spec.LeafNoopSpec) {
 
 // --- Low-level AMD64 transfer helpers ---
 
-func emitAMD64LoadPieceToGP(b *bytes.Buffer, base string, off, size int64, dst, tmp string) {
+func emitAMD64LoadPieceToGP(b *bytes.Buffer, base string, off, size int64, signExt bool, dst, tmp string) {
 	switch size {
 	case 1:
-		fmt.Fprintf(b, "\tMOVBLZX %d(%s), %s\n", off, base, dst)
+		if signExt {
+			fmt.Fprintf(b, "\tMOVBLSX %d(%s), %s\n", off, base, dst)
+		} else {
+			fmt.Fprintf(b, "\tMOVBLZX %d(%s), %s\n", off, base, dst)
+		}
 	case 2:
-		fmt.Fprintf(b, "\tMOVWLZX %d(%s), %s\n", off, base, dst)
+		if signExt {
+			fmt.Fprintf(b, "\tMOVWLSX %d(%s), %s\n", off, base, dst)
+		} else {
+			fmt.Fprintf(b, "\tMOVWLZX %d(%s), %s\n", off, base, dst)
+		}
 	case 4:
 		fmt.Fprintf(b, "\tMOVL %d(%s), %s\n", off, base, dst)
 	case 8:

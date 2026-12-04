@@ -119,6 +119,13 @@ func (t *Type) IsInteger() bool {
 	}
 }
 
+// IsSignedSubWord reports whether t is a signed integer narrower than 32 bits
+// (int8 or int16) that ABIs such as DarwinPCS and SysV AMD64 require callers
+// and callees to sign-extend to 32 bits in GP registers.
+func (t *Type) IsSignedSubWord() bool {
+	return t != nil && (t.Kind == Int8 || t.Kind == Int16)
+}
+
 // HFA checks whether t is an AAPCS64 Homogeneous Floating-point Aggregate:
 // a composite type whose flattened leaf fields are 1..4 identical Float32 or
 // Float64 values with no interior or trailing padding.

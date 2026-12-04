@@ -27,7 +27,7 @@ func lowerAAPCS64(target Target, params []*Type, res *Type) (locs []ParamLoc, re
 				}
 				fpIdx++
 			} else {
-				locs[i] = passAAPCS64OnStack(target, p, &stackOff)
+				locs[i] = passAAPCS64OnStack(p, &stackOff, target.IsDarwin())
 			}
 			continue
 		}
@@ -42,7 +42,7 @@ func lowerAAPCS64(target Target, params []*Type, res *Type) (locs []ParamLoc, re
 				}
 				gpIdx++
 			} else {
-				locs[i] = passAAPCS64OnStack(target, p, &stackOff)
+				locs[i] = passAAPCS64OnStack(p, &stackOff, target.IsDarwin())
 			}
 			continue
 		}
@@ -71,7 +71,7 @@ func lowerAAPCS64(target Target, params []*Type, res *Type) (locs []ParamLoc, re
 			} else {
 				// AAPCS64 C.3: exhaust remaining FP regs when an HFA spills to stack.
 				fpIdx = len(arm64FPRegs)
-				locs[i] = passAAPCS64OnStack(target, p, &stackOff)
+				locs[i] = passAAPCS64OnStack(p, &stackOff, target.IsDarwin())
 			}
 			continue
 		}
@@ -119,7 +119,9 @@ func lowerAAPCS64(target Target, params []*Type, res *Type) (locs []ParamLoc, re
 			}
 		} else {
 			gpIdx = len(arm64GPRegs)
-			locs[i] = passAAPCS64OnStack(target, p, &stackOff)
+			// Even on DarwinPCS, non-HFA composites <= 16B are coerced to i64/[2 x i64]/i128
+			// and take 8-byte aligned, 8-byte-multiple stack slots.
+			locs[i] = passAAPCS64OnStack(p, &stackOff, false)
 		}
 	}
 
@@ -185,11 +187,12 @@ func classifyAAPCS64Return(res *Type) RetLoc {
 	}
 }
 
-func passAAPCS64OnStack(target Target, t *Type, stackOff *int64) ParamLoc {
+func passAAPCS64OnStack(t *Type, stackOff *int64, packSubWord bool) ParamLoc {
 	align := t.Align
 	slotSize := t.Size
-	if !target.IsDarwin() {
-		// Standard AAPCS64 widens stack slots to at least 8 bytes.
+	if !packSubWord {
+		// Standard AAPCS64 (and non-HFA composites on DarwinPCS) widen stack slots
+		// to at least 8 bytes.
 		if align < 8 {
 			align = 8
 		}

@@ -75,7 +75,7 @@ func emitARM64CallStub(b *bytes.Buffer, target abi.Target, c spec.CallSpec, plan
 			if !pc.OnStack {
 				continue
 			}
-			emitARM64LoadPieceToGP(b, "R9", baseOff+pc.Offset, pc.Size, "R10", "R11")
+			emitARM64LoadPieceToGP(b, "R9", baseOff+pc.Offset, pc.Size, false, "R10", "R11")
 			emitARM64StoreGPToMem(b, "R10", "RSP", pc.StackOff, pc.Size)
 		}
 	}
@@ -89,6 +89,7 @@ func emitARM64CallStub(b *bytes.Buffer, target abi.Target, c spec.CallSpec, plan
 			}
 			continue
 		}
+		signExt := pl.Type.IsSignedSubWord()
 		for _, pc := range pl.Pieces {
 			if pc.OnStack {
 				continue
@@ -96,7 +97,7 @@ func emitARM64CallStub(b *bytes.Buffer, target abi.Target, c spec.CallSpec, plan
 			if pc.Reg.IsFP() {
 				emitARM64LoadPieceToFP(b, "R9", baseOff+pc.Offset, pc.Size, pc.Reg.String())
 			} else {
-				emitARM64LoadPieceToGP(b, "R9", baseOff+pc.Offset, pc.Size, pc.Reg.String(), "R11")
+				emitARM64LoadPieceToGP(b, "R9", baseOff+pc.Offset, pc.Size, signExt, pc.Reg.String(), "R11")
 			}
 		}
 	}
@@ -316,7 +317,7 @@ func emitARM64LeafGetter(b *bytes.Buffer, lg spec.LeafGetterSpec) {
 	if lg.Result.ABI.IsFloat() {
 		emitARM64LoadPieceToFP(b, "R0", lg.FieldOffset, lg.Result.ABI.Size, "F0")
 	} else {
-		emitARM64LoadPieceToGP(b, "R0", lg.FieldOffset, lg.Result.ABI.Size, "R0", "R10")
+		emitARM64LoadPieceToGP(b, "R0", lg.FieldOffset, lg.Result.ABI.Size, lg.Result.ABI.IsSignedSubWord(), "R0", "R10")
 	}
 	b.WriteString("\tRET\n\n")
 }
@@ -345,7 +346,7 @@ func emitARM64LoadIncomingArgs(b *bytes.Buffer, plan *abi.CallbackPlan, cbFrameO
 		}
 		for _, pc := range pl.Pieces {
 			if pc.OnStack {
-				emitARM64LoadPieceToGP(b, "RSP", inStackOff+pc.StackOff, pc.Size, "R10", "R11")
+				emitARM64LoadPieceToGP(b, "RSP", inStackOff+pc.StackOff, pc.Size, false, "R10", "R11")
 				emitARM64StoreGPToMem(b, "R10", "RSP", dstBase+pc.Offset, pc.Size)
 			} else if pc.Reg.IsFP() {
 				emitARM64StoreFPToMem(b, pc.Reg.String(), "RSP", dstBase+pc.Offset, pc.Size)
@@ -359,11 +360,12 @@ func emitARM64LoadIncomingArgs(b *bytes.Buffer, plan *abi.CallbackPlan, cbFrameO
 func emitARM64MarshalReturn(b *bytes.Buffer, plan *abi.CallbackPlan, cbFrameOff, savedSretOff int64) {
 	switch plan.Result.Mode {
 	case abi.RetDirect:
+		signExt := plan.Result.Type.IsSignedSubWord()
 		for _, pc := range plan.Result.Pieces {
 			if pc.Reg.IsFP() {
 				emitARM64LoadPieceToFP(b, "RSP", cbFrameOff+plan.Frame.RetOff+pc.Offset, pc.Size, pc.Reg.String())
 			} else {
-				emitARM64LoadPieceToGP(b, "RSP", cbFrameOff+plan.Frame.RetOff+pc.Offset, pc.Size, pc.Reg.String(), "R10")
+				emitARM64LoadPieceToGP(b, "RSP", cbFrameOff+plan.Frame.RetOff+pc.Offset, pc.Size, signExt, pc.Reg.String(), "R10")
 			}
 		}
 	case abi.RetIndirect:
@@ -390,12 +392,20 @@ func emitARM64LoadPair(b *bytes.Buffer, r1, r2 string, off int64) {
 	fmt.Fprintf(b, "\tMOVD %d(RSP), %s\n", off+8, r2)
 }
 
-func emitARM64LoadPieceToGP(b *bytes.Buffer, base string, off, size int64, dst, tmp string) {
+func emitARM64LoadPieceToGP(b *bytes.Buffer, base string, off, size int64, signExt bool, dst, tmp string) {
 	switch size {
 	case 1:
-		fmt.Fprintf(b, "\tMOVBU %d(%s), %s\n", off, base, dst)
+		if signExt {
+			fmt.Fprintf(b, "\tMOVB %d(%s), %s\n", off, base, dst)
+		} else {
+			fmt.Fprintf(b, "\tMOVBU %d(%s), %s\n", off, base, dst)
+		}
 	case 2:
-		fmt.Fprintf(b, "\tMOVHU %d(%s), %s\n", off, base, dst)
+		if signExt {
+			fmt.Fprintf(b, "\tMOVH %d(%s), %s\n", off, base, dst)
+		} else {
+			fmt.Fprintf(b, "\tMOVHU %d(%s), %s\n", off, base, dst)
+		}
 	case 4:
 		fmt.Fprintf(b, "\tMOVWU %d(%s), %s\n", off, base, dst)
 	case 8:
