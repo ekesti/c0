@@ -8,19 +8,9 @@ import (
 	"github.com/ekesti/c0/internal/spec"
 )
 
-func emitARM64Asm(pkg *spec.Package, callPlans []*abi.CallPlan, cbPlans []*abi.CallbackPlan, rb regBankPlan) ([]byte, []int, int) {
-	tbl := buildCallStubTable(pkg.Calls, callPlans, rb, func(_ int, c spec.CallSpec, plan *abi.CallPlan) (string, string, string) {
-		var sb bytes.Buffer
-		emitARM64CallStubBody(&sb, pkg.Target, c, plan)
-		return "NOSPLIT|NOFRAME", "$0", sb.String()
-	})
-	if tbl.numSlots == 0 && len(pkg.Callbacks) == 0 && len(pkg.LeafGetters) == 0 && len(pkg.LeafNoops) == 0 {
-		return nil, tbl.callSlots, 0
-	}
-
+func emitARM64Asm(pkg *spec.Package, cbPlans []*abi.CallbackPlan) []byte {
 	var b bytes.Buffer
 	b.WriteString("#include \"textflag.h\"\n\n")
-	emitCallStubTableAsm(&b, tbl)
 	for i, cb := range pkg.Callbacks {
 		switch {
 		case pkg.Target.IsWindows() && winCallbackUsesSyscallThunk(cb):
@@ -37,120 +27,7 @@ func emitARM64Asm(pkg *spec.Package, callPlans []*abi.CallPlan, cbPlans []*abi.C
 	for _, ln := range pkg.LeafNoops {
 		emitARM64LeafNoop(&b, ln)
 	}
-	return b.Bytes(), tbl.callSlots, tbl.numSlots
-}
-
-// emitARM64CallStubBody generates the body of a NOSPLIT|NOFRAME ABI0 function invoked
-// by runtime.cgocall. Uses only AAPCS64 caller-saved scratch registers (R9, R10, R11);
-// never touches R18 (platform-reserved on Darwin/Windows) or R19..R28.
-func emitARM64CallStubBody(b *bytes.Buffer, target abi.Target, c spec.CallSpec, plan *abi.CallPlan) {
-	fl := plan.Frame
-	fpOff := fl.AsmFrameSize - 16
-
-	fmt.Fprintf(b, "\tSUB $%d, RSP\n", fl.AsmFrameSize)
-	emitARM64StorePair(b, "R29", "R30", fpOff)
-	fmt.Fprintf(b, "\tADD $%d, RSP, R29\n", fpOff)
-	fmt.Fprintf(b, "\tMOVD R0, %d(RSP)\n", fl.SavedFrameOff)
-	b.WriteString("\tMOVD R0, R9\n")
-
-	// 1. Copy PassIndirect (>16B non-HFA) structs onto g0 stack copy area.
-	for i, pl := range plan.Params {
-		if pl.Mode != abi.PassIndirect {
-			continue
-		}
-		emitARM64CopyMem(b, "R9", fl.ParamOffs[i], "RSP", pl.CopyOff, pl.CopySize)
-	}
-
-	// 2. Write outbound stack arguments.
-	for i, pl := range plan.Params {
-		baseOff := fl.ParamOffs[i]
-		if pl.Mode == abi.PassIndirect {
-			if pl.PtrDest.OnStack {
-				fmt.Fprintf(b, "\tADD $%d, RSP, R10\n", pl.CopyOff)
-				fmt.Fprintf(b, "\tMOVD R10, %d(RSP)\n", pl.PtrDest.StackOff)
-			}
-			continue
-		}
-		for _, pc := range pl.Pieces {
-			if !pc.OnStack {
-				continue
-			}
-			emitARM64LoadPieceToGP(b, "R9", baseOff+pc.Offset, pc.Size, false, "R10", "R11")
-			emitARM64StoreGPToMem(b, "R10", "RSP", pc.StackOff, pc.Size)
-		}
-	}
-
-	// 3. Load FP & GP register arguments (R9 holds &frame untouched).
-	for i, pl := range plan.Params {
-		baseOff := fl.ParamOffs[i]
-		if pl.Mode == abi.PassIndirect {
-			if !pl.PtrDest.OnStack {
-				fmt.Fprintf(b, "\tADD $%d, RSP, %s\n", pl.CopyOff, pl.PtrDest.Reg)
-			}
-			continue
-		}
-		signExt := pl.Type.IsSignedSubWord()
-		for _, pc := range pl.Pieces {
-			if pc.OnStack {
-				continue
-			}
-			if pc.Reg.IsFP() {
-				emitARM64LoadPieceToFP(b, "R9", baseOff+pc.Offset, pc.Size, pc.Reg.String())
-			} else {
-				emitARM64LoadPieceToGP(b, "R9", baseOff+pc.Offset, pc.Size, signExt, pc.Reg.String(), "R11")
-			}
-		}
-	}
-
-	// 4. Indirect return location in R8.
-	if plan.Result.Mode == abi.RetIndirect {
-		fmt.Fprintf(b, "\tADD $%d, R9, R8\n", fl.RetOff)
-	}
-
-	// 5. Load target function pointer into R10 and branch-with-link.
-	if c.Conv == abi.ConvCOM {
-		fmt.Fprintf(b, "\tMOVD %d(R9), R10\n", fl.ParamOffs[0])
-		b.WriteString("\tMOVD (R10), R10\n")
-		b.WriteString("\tMOVD 0(R9), R11\n")
-		b.WriteString("\tADD R11, R10, R10\n")
-		b.WriteString("\tMOVD (R10), R10\n")
-	} else {
-		b.WriteString("\tMOVD 0(R9), R10\n")
-	}
-	b.WriteString("\tBL (R10)\n")
-
-	// 6. Store return value into frame.ret.
-	if plan.Result.Mode == abi.RetDirect || plan.CaptureErrno {
-		fmt.Fprintf(b, "\tMOVD %d(RSP), R9\n", fl.SavedFrameOff)
-	}
-	if plan.Result.Mode == abi.RetDirect {
-		for _, pc := range plan.Result.Pieces {
-			if pc.Reg.IsFP() {
-				emitARM64StoreFPToMem(b, pc.Reg.String(), "R9", fl.RetOff+pc.Offset, pc.Size)
-			} else {
-				emitARM64StoreGPToMem(b, pc.Reg.String(), "R9", fl.RetOff+pc.Offset, pc.Size)
-			}
-		}
-	}
-	if plan.CaptureErrno {
-		if target.IsWindows() {
-			// Windows ARM64 TEB pointer is in R18; LastErrorValue is at offset 0x68.
-			b.WriteString("\tMOVWU 0x68(R18), R10\n")
-			fmt.Fprintf(b, "\tMOVD R10, %d(R9)\n", fl.ErrnoOff)
-		} else {
-			// Unix: frame.errno initially carries __errno_location / __error function address.
-			fmt.Fprintf(b, "\tMOVD %d(R9), R10\n", fl.ErrnoOff)
-			b.WriteString("\tBL (R10)\n")
-			fmt.Fprintf(b, "\tMOVD %d(RSP), R9\n", fl.SavedFrameOff)
-			b.WriteString("\tMOVWU (R0), R10\n")
-			fmt.Fprintf(b, "\tMOVD R10, %d(R9)\n", fl.ErrnoOff)
-		}
-	}
-
-	emitARM64LoadPair(b, "R29", "R30", fpOff)
-	fmt.Fprintf(b, "\tADD $%d, RSP\n", fl.AsmFrameSize)
-	b.WriteString("\tMOVD $0, R0\n")
-	b.WriteString("\tRET\n\n")
+	return b.Bytes()
 }
 
 // emitUnixARM64CBStub generates a zero-reflection C->Go callback entry point

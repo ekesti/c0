@@ -11,7 +11,7 @@ import (
 
 func main() {
 	var (
-		prefix     = flag.String("prefix", "zz", "filename prefix for generated files")
+		prefix     = flag.String("prefix", "c0_gen", "filename prefix for generated files")
 		targetsStr = flag.String("targets", "", "comma-separated os/arch targets (default: auto-discover from build tags)")
 		verbose    = flag.Bool("v", false, "print generated file paths")
 	)

@@ -114,7 +114,7 @@ func uiaSetValueImpl(this uintptr, value float64) uintptr                { retur
 	}
 
 	// 1. Darwin/arm64 invariants: never touch R18 (platform register), exact 2-instruction leaf getters.
-	darwinARM64Asm, err := os.ReadFile(filepath.Join(dir, "zz_c0_darwin_arm64.s"))
+	darwinARM64Asm, err := os.ReadFile(filepath.Join(dir, "c0_gen_darwin_arm64.s"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func uiaSetValueImpl(this uintptr, value float64) uintptr                { retur
 	}
 
 	// 2. Win64 AMD64 invariants: call stubs must NEVER clobber callee-saved BX/SI/DI/R12..R15.
-	winAMD64Asm, err := os.ReadFile(filepath.Join(dir, "zz_c0_windows_amd64.s"))
+	winAMD64Asm, err := os.ReadFile(filepath.Join(dir, "c0_gen_windows_amd64.s"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,13 +137,17 @@ func uiaSetValueImpl(this uintptr, value float64) uintptr                { retur
 	if regexp.MustCompile(`\b(BX|SI|DI|R12|R13|R14|R15)\b`).MatchString(winAsmStr) {
 		t.Fatalf("windows/amd64 call/thunk stubs must never clobber Win64 callee-saved regs:\n%s", winAsmStr)
 	}
-	// Verify Win64 COM sret-in-RDX for getMetrics(self) d2dMetrics!
-	if !strings.Contains(winAsmStr, "LEAQ 16(R11), DX") {
-		t.Fatalf("windows/amd64 COM getMetrics should pass sret in DX:\n%s", winAsmStr)
+	// Verify Win64 COM sret-in-RDX (GP[1]) for getMetrics(self) d2dMetrics!
+	winGo, err := os.ReadFile(filepath.Join(dir, "c0_gen_windows.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(winGo), "GP: [8]uintptr{self, uintptr(unsafe.Pointer(&ret))}") {
+		t.Fatalf("windows/amd64 COM getMetrics should pass sret in GP[1] (DX):\n%s", winGo)
 	}
 
 	// 3. Win64 ARM64 invariants: UIA thunk preserves R27 & R30 and shifts R1 -> R3 before moving F0/F1!
-	winARM64Asm, err := os.ReadFile(filepath.Join(dir, "zz_c0_windows_arm64.s"))
+	winARM64Asm, err := os.ReadFile(filepath.Join(dir, "c0_gen_windows_arm64.s"))
 	if err != nil {
 		t.Fatal(err)
 	}

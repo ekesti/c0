@@ -95,3 +95,61 @@ TEXT  _rt_com10<>(SB), NOSPLIT, $96
 	MOVQ AX, 88(R11)
 	XORL AX, AX
 	RET
+
+GLOBL ·execABI0(SB), NOPTR|RODATA, $8
+DATA  ·execABI0(SB)/8, $_rt_exec<>(SB)
+TEXT  _rt_exec<>(SB), NOSPLIT|NOFRAME, $0
+	PUSHQ BP
+	MOVQ SP, BP
+	SUBQ $48, SP
+	MOVQ CX, -8(BP)
+	MOVQ CX, R11
+	MOVQ 160(R11), R9
+	TESTQ R9, R9
+	JZ exec_regs
+	MOVQ R9, R10
+	ADDQ $15, R10
+	ANDQ $-16, R10
+	SUBQ R10, SP
+	MOVQ 152(R11), R8
+	LEAQ 32(SP), R10
+exec_copy:
+	MOVQ (R8), AX
+	MOVQ AX, (R10)
+	ADDQ $8, R8
+	ADDQ $8, R10
+	SUBQ $8, R9
+	JG exec_copy
+exec_regs:
+	MOVQ 80(R11), X0
+	MOVQ 88(R11), X1
+	MOVQ 96(R11), X2
+	MOVQ 104(R11), X3
+	MOVQ 16(R11), CX
+	MOVQ 24(R11), DX
+	MOVQ 32(R11), R8
+	MOVQ 40(R11), R9
+	TESTQ $1, 8(R11)
+	JNZ exec_com
+	MOVQ 0(R11), R10
+	JMP exec_call
+exec_com:
+	MOVQ 16(R11), R10
+	MOVQ (R10), R10
+	ADDQ 0(R11), R10
+	MOVQ (R10), R10
+exec_call:
+	CALL R10
+	MOVQ -8(BP), R11
+	MOVQ AX, 176(R11)
+	MOVQ X0, 192(R11)
+	TESTQ $2, 8(R11)
+	JZ exec_done
+	MOVQ 0x30(GS), AX
+	MOVL 0x68(AX), AX
+	MOVQ AX, 168(R11)
+exec_done:
+	MOVQ BP, SP
+	POPQ BP
+	XORL AX, AX
+	RET

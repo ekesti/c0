@@ -8,19 +8,9 @@ import (
 	"github.com/ekesti/c0/internal/spec"
 )
 
-func emitAMD64Asm(pkg *spec.Package, callPlans []*abi.CallPlan, cbPlans []*abi.CallbackPlan, rb regBankPlan) ([]byte, []int, int) {
-	tbl := buildCallStubTable(pkg.Calls, callPlans, rb, func(_ int, c spec.CallSpec, plan *abi.CallPlan) (string, string, string) {
-		var sb bytes.Buffer
-		emitAMD64CallStubBody(&sb, pkg.Target, c, plan)
-		return "NOSPLIT", fmt.Sprintf("$%d", plan.Frame.AsmFrameSize), sb.String()
-	})
-	if tbl.numSlots == 0 && len(pkg.Callbacks) == 0 && len(pkg.LeafGetters) == 0 && len(pkg.LeafNoops) == 0 {
-		return nil, tbl.callSlots, 0
-	}
-
+func emitAMD64Asm(pkg *spec.Package, cbPlans []*abi.CallbackPlan) []byte {
 	var b bytes.Buffer
 	b.WriteString("#include \"textflag.h\"\n\n")
-	emitCallStubTableAsm(&b, tbl)
 	for i, cb := range pkg.Callbacks {
 		switch {
 		case pkg.Target.IsWindows() && winCallbackUsesSyscallThunk(cb):
@@ -37,135 +27,7 @@ func emitAMD64Asm(pkg *spec.Package, callPlans []*abi.CallPlan, cbPlans []*abi.C
 	for _, ln := range pkg.LeafNoops {
 		emitAMD64LeafNoop(&b, ln)
 	}
-	return b.Bytes(), tbl.callSlots, tbl.numSlots
-}
-
-// emitAMD64CallStubBody generates the body of a NOSPLIT ABI0 function invoked by
-// runtime.cgocall. Uses only caller-saved scratch registers (R10, R11, AX); never
-// clobbers SysV or Win64 callee-saved registers (BX, BP, SI/DI on Win64, R12..R15).
-func emitAMD64CallStubBody(b *bytes.Buffer, target abi.Target, c spec.CallSpec, plan *abi.CallPlan) {
-	fl := plan.Frame
-
-	// On entry: SysV passes &frame in DI; Win64 passes &frame in CX.
-	argReg := "DI"
-	if target.IsWindows() {
-		argReg = "CX"
-	}
-	fmt.Fprintf(b, "\tMOVQ %s, %d(SP)\n", argReg, fl.SavedFrameOff)
-	fmt.Fprintf(b, "\tMOVQ %s, R11\n", argReg)
-
-	// 1. Copy PassIndirect struct parameters onto g0 stack copy area.
-	for i, pl := range plan.Params {
-		if pl.Mode != abi.PassIndirect {
-			continue
-		}
-		emitAMD64CopyMem(b, "R11", fl.ParamOffs[i], "SP", pl.CopyOff, pl.CopySize)
-	}
-
-	// 2. Write outbound stack arguments (using R10 as scratch).
-	for i, pl := range plan.Params {
-		baseOff := fl.ParamOffs[i]
-		if pl.Mode == abi.PassIndirect {
-			if pl.PtrDest.OnStack {
-				fmt.Fprintf(b, "\tLEAQ %d(SP), R10\n", pl.CopyOff)
-				fmt.Fprintf(b, "\tMOVQ R10, %d(SP)\n", pl.PtrDest.StackOff)
-			}
-			continue
-		}
-		for _, pc := range pl.Pieces {
-			if !pc.OnStack {
-				continue
-			}
-			if pl.Type.IsInteger() && pc.Size < 4 {
-				emitAMD64LoadPieceToGP(b, "R11", baseOff+pc.Offset, pc.Size, pl.Type.IsSignedSubWord(), "R10", "AX")
-				emitAMD64StoreGPToMem(b, "R10", "SP", pc.StackOff, 4)
-				continue
-			}
-			emitAMD64LoadPieceToGP(b, "R11", baseOff+pc.Offset, pc.Size, false, "R10", "AX")
-			emitAMD64StoreGPToMem(b, "R10", "SP", pc.StackOff, pc.Size)
-		}
-	}
-
-	// 3. Load register arguments (FP first, then GP; R11 holds &frame untouched).
-	for i, pl := range plan.Params {
-		baseOff := fl.ParamOffs[i]
-		if pl.Mode == abi.PassIndirect {
-			if !pl.PtrDest.OnStack {
-				fmt.Fprintf(b, "\tLEAQ %d(SP), %s\n", pl.CopyOff, pl.PtrDest.Reg)
-			}
-			continue
-		}
-		signExt := pl.Type.IsSignedSubWord()
-		for _, pc := range pl.Pieces {
-			if pc.OnStack {
-				continue
-			}
-			if pc.Reg.IsFP() {
-				emitAMD64LoadPieceToFP(b, "R11", baseOff+pc.Offset, pc.Size, pc.Reg.String())
-			} else {
-				emitAMD64LoadPieceToGP(b, "R11", baseOff+pc.Offset, pc.Size, signExt, pc.Reg.String(), "AX")
-			}
-		}
-	}
-
-	// 4. Hidden sret pointer (writes directly into frame.ret).
-	if plan.Result.Mode == abi.RetIndirect {
-		fmt.Fprintf(b, "\tLEAQ %d(R11), %s\n", fl.RetOff, plan.Result.SRetReg)
-	}
-
-	// 5. Load target function address into R10.
-	if c.Conv == abi.ConvCOM {
-		// Load vtable[slot] directly from self (a0); frame.fn carries slot*8 so all slots share one stub.
-		fmt.Fprintf(b, "\tMOVQ %d(R11), R10\n", fl.ParamOffs[0])
-		b.WriteString("\tMOVQ (R10), R10\n")
-		b.WriteString("\tADDQ 0(R11), R10\n")
-		b.WriteString("\tMOVQ (R10), R10\n")
-	} else {
-		b.WriteString("\tMOVQ 0(R11), R10\n")
-	}
-
-	// SysV AMD64 variadic AL = number of XMM argument registers used.
-	if !target.IsWindows() {
-		if plan.NumXMMRegs == 0 {
-			b.WriteString("\tXORL AX, AX\n")
-		} else {
-			fmt.Fprintf(b, "\tMOVL $%d, AX\n", plan.NumXMMRegs)
-		}
-	}
-
-	b.WriteString("\tCALL R10\n")
-
-	// 6. Store return value into frame.ret.
-	if plan.Result.Mode == abi.RetDirect || plan.CaptureErrno {
-		fmt.Fprintf(b, "\tMOVQ %d(SP), R11\n", fl.SavedFrameOff)
-	}
-	if plan.Result.Mode == abi.RetDirect {
-		for _, pc := range plan.Result.Pieces {
-			if pc.Reg.IsFP() {
-				emitAMD64StoreFPToMem(b, pc.Reg.String(), "R11", fl.RetOff+pc.Offset, pc.Size)
-			} else {
-				emitAMD64StoreGPToMem(b, pc.Reg.String(), "R11", fl.RetOff+pc.Offset, pc.Size)
-			}
-		}
-	}
-	if plan.CaptureErrno {
-		if target.IsWindows() {
-			// Read Windows TEB->LastErrorValue via canonical TEB self-pointer 0x30(GS) -> 0x68(AX).
-			b.WriteString("\tMOVQ 0x30(GS), AX\n")
-			b.WriteString("\tMOVL 0x68(AX), AX\n")
-			fmt.Fprintf(b, "\tMOVQ AX, %d(R11)\n", fl.ErrnoOff)
-		} else {
-			// Unix: frame.errno initially carries __errno_location / __error function address.
-			fmt.Fprintf(b, "\tMOVQ %d(R11), R10\n", fl.ErrnoOff)
-			b.WriteString("\tCALL R10\n")
-			fmt.Fprintf(b, "\tMOVQ %d(SP), R11\n", fl.SavedFrameOff)
-			b.WriteString("\tMOVL (AX), AX\n")
-			fmt.Fprintf(b, "\tMOVQ AX, %d(R11)\n", fl.ErrnoOff)
-		}
-	}
-
-	b.WriteString("\tXORL AX, AX\n")
-	b.WriteString("\tRET\n\n")
+	return b.Bytes()
 }
 
 // emitSysVAMD64CBStub generates a zero-reflection C->Go callback entry point

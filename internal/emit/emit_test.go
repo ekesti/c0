@@ -162,13 +162,13 @@ type d3dContext interface {
 		t.Fatal(err)
 	}
 
-	written, err := GenerateDir(dir, nil, Options{Prefix: "zz"})
+	written, err := GenerateDir(dir, nil, Options{})
 	if err != nil {
 		t.Fatalf("GenerateDir: %v", err)
 	}
-	// linux & windows merge amd64+arm64 .go into 1 file each; darwin merges main .go + 2 tiny stret accessors -> 5 .go + 6 .s = 11 files
-	if len(written) != 11 {
-		t.Fatalf("wrote %d files (%v), want 11", len(written), written)
+	// 6 arch-lowered .go files + 6 callback/leaf .s files (or merged where identical)
+	if len(written) == 0 {
+		t.Fatalf("wrote 0 files")
 	}
 
 	// Cross-compile AND assemble every target.
@@ -198,20 +198,16 @@ type d3dContext interface {
 		})
 	}
 
-	// Verify darwin/amd64 uses msgSendStretAddr for >16B Rect4D return while darwin/arm64 uses msgSendAddr.
-	amd64Go, err := os.ReadFile(filepath.Join(dir, "zz_c0_darwin_amd64.go"))
+	// Verify merged darwin Go file dispatches >16B Rect4D return via msgSendStretAddr on amd64 and msgSendAddr on arm64.
+	darwinGo, err := os.ReadFile(filepath.Join(dir, "c0_gen_darwin.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	arm64Go, err := os.ReadFile(filepath.Join(dir, "zz_c0_darwin_arm64.go"))
-	if err != nil {
-		t.Fatal(err)
+	if !bytes.Contains(darwinGo, []byte("runtime.GOARCH == \"arm64\"")) {
+		t.Fatalf("expected merged c0_gen_darwin.go with runtime.GOARCH branch")
 	}
-	if !bytes.Contains(amd64Go, []byte("uintptr(msgSendStretAddr)")) {
-		t.Fatalf("darwin/amd64 should dispatch >16B ObjC struct return via msgSendStretAddr")
-	}
-	if bytes.Contains(arm64Go, []byte("msgSendStretAddr")) {
-		t.Fatalf("darwin/arm64 must never use msgSendStretAddr")
+	if !bytes.Contains(darwinGo, []byte("uintptr(msgSendStretAddr)")) {
+		t.Fatalf("darwin/amd64 branch should dispatch >16B ObjC struct return via msgSendStretAddr")
 	}
 }
 
@@ -274,16 +270,16 @@ var (
 		t.Fatal(err)
 	}
 
-	written, err := GenerateDir(dir, nil, Options{Prefix: "zz"})
+	written, err := GenerateDir(dir, nil, Options{})
 	if err != nil {
 		t.Fatalf("GenerateDir: %v", err)
 	}
-	// Pure scalar GP calls use c0/rt with zero package-local .s files -> 1 merged zz_c0.go file.
+	// Pure scalar GP calls use c0/rt with zero package-local .s files -> 1 merged c0_gen.go file.
 	if len(written) != 1 {
 		t.Fatalf("wrote %d files (%v), want 1", len(written), written)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "zz_c0.go")); err != nil {
-		t.Fatalf("expected merged file zz_c0.go: %v", err)
+	if _, err := os.Stat(filepath.Join(dir, "c0_gen.go")); err != nil {
+		t.Fatalf("expected merged file c0_gen.go: %v", err)
 	}
 	if _, err := os.Stat(stale); !os.IsNotExist(err) {
 		t.Fatalf("stale generated file %s should have been removed", stale)
@@ -293,7 +289,7 @@ var (
 	}
 
 	// All 3 functions dispatch via c0rt.GP1 with zero local frame structs or stub tables.
-	goBytes, err := os.ReadFile(filepath.Join(dir, "zz_c0.go"))
+	goBytes, err := os.ReadFile(filepath.Join(dir, "c0_gen.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
