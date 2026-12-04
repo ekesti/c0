@@ -1,0 +1,167 @@
+package spec
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/ekesti/c0/internal/abi"
+)
+
+func TestParseDirectivesAndLayouts(t *testing.T) {
+	dir := t.TempDir()
+	src := `//go:build darwin
+
+package sample
+
+import (
+	"structs"
+	"unsafe"
+)
+
+type id uintptr
+type sel uintptr
+
+//c0:layout
+type nsPoint struct {
+	_ structs.HostLayout
+	X float64
+	Y float64
+}
+
+type nsRect struct {
+	_ structs.HostLayout
+	Origin nsPoint
+	Size   nsPoint
+}
+
+type runMetrics struct {
+	_       structs.HostLayout
+	Ascent  float64
+	Descent float64
+	Width   float64
+}
+
+var msgSendAddr uintptr
+var sinAddr uintptr
+
+//c0:c noreenter
+type cFuncs interface {
+	//c0:fn sinAddr
+	callSin(x float64) float64
+	callDynamic(fn uintptr, a int32, p unsafe.Pointer) int64
+}
+
+//c0:objc msgSend=msgSendAddr noreenter
+type metalAPI interface {
+	//c0:sel setFrame:
+	setFrame(obj id, r nsRect)
+	//c0:opt reenter
+	msgRect(obj id, s sel) nsRect
+}
+
+//c0:leaf_getter field=Descent
+type runDelegateDescentCB func(refCon *runMetrics) float64
+
+//c0:leaf_noop
+type runDelegateDeallocCB func(refCon *runMetrics)
+
+//c0:callback target=myHandler
+type sampleCB func(a int32, b float64) float64
+
+func myHandler(a int32, b float64) float64 { return float64(a) + b }
+`
+	if err := os.WriteFile(filepath.Join(dir, "sample.go"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	targets, err := DiscoverTargets(dir)
+	if err != nil {
+		t.Fatalf("DiscoverTargets: %v", err)
+	}
+	if len(targets) != 2 || targets[0] != abi.DarwinAMD64 || targets[1] != abi.DarwinARM64 {
+		t.Fatalf("DiscoverTargets = %v, want [darwin/amd64 darwin/arm64]", targets)
+	}
+
+	pkg, err := ParsePackage(dir, abi.DarwinARM64)
+	if err != nil {
+		t.Fatalf("ParsePackage: %v", err)
+	}
+	if pkg.Name != "sample" {
+		t.Fatalf("pkg.Name = %q, want sample", pkg.Name)
+	}
+	if len(pkg.Calls) != 4 {
+		t.Fatalf("len(Calls) = %d, want 4", len(pkg.Calls))
+	}
+
+	// Verify C static fn
+	c0 := pkg.Calls[0]
+	if c0.Name != "callSin" || c0.FnExpr != "sinAddr" || c0.ExplicitFn || !c0.NoReenter {
+		t.Fatalf("callSin = %+v", c0)
+	}
+	// Verify C dynamic fn
+	c1 := pkg.Calls[1]
+	if c1.Name != "callDynamic" || !c1.ExplicitFn || len(c1.Params) != 2 || len(c1.GoParams) != 3 {
+		t.Fatalf("callDynamic = %+v", c1)
+	}
+	// Verify ObjC fixed sel
+	o0 := pkg.Calls[2]
+	if o0.Name != "setFrame" || o0.ObjCSel != "setFrame:" || len(o0.Params) != 3 || len(o0.GoParams) != 2 || o0.Params[2].ABI.Size != 32 {
+		t.Fatalf("setFrame = %+v", o0)
+	}
+	// Verify ObjC explicit sel + reenter override
+	o1 := pkg.Calls[3]
+	if o1.Name != "msgRect" || o1.ObjCSel != "" || o1.NoReenter || o1.Result.ABI.Size != 32 {
+		t.Fatalf("msgRect = %+v", o1)
+	}
+
+	// Verify leaf getter offset
+	if len(pkg.LeafGetters) != 1 || pkg.LeafGetters[0].FieldOffset != 8 || pkg.LeafGetters[0].Result.ABI.Kind != abi.Float64 {
+		t.Fatalf("LeafGetters = %+v", pkg.LeafGetters)
+	}
+	if len(pkg.LeafNoops) != 1 || pkg.LeafNoops[0].Name != "runDelegateDeallocCB" {
+		t.Fatalf("LeafNoops = %+v", pkg.LeafNoops)
+	}
+	if len(pkg.Callbacks) != 1 || pkg.Callbacks[0].TargetFunc != "myHandler" {
+		t.Fatalf("Callbacks = %+v", pkg.Callbacks)
+	}
+	if len(pkg.Layouts) != 1 || pkg.Layouts[0].ABI.Size != 16 {
+		t.Fatalf("Layouts = %+v", pkg.Layouts)
+	}
+}
+
+func TestParseCOMSpec(t *testing.T) {
+	dir := t.TempDir()
+	src := `//go:build windows
+
+package d3d
+
+import "structs"
+
+type viewport struct {
+	_ structs.HostLayout
+	X, Y, W, H, MinZ, MaxZ float32
+}
+
+//c0:com noreenter
+type deviceContext interface {
+	//c0:slot 13
+	drawIndexed(self uintptr, indexCount, startIndex uint32, baseVertex int32)
+	//c0:slot 44
+	rsSetViewports(self uintptr, num uint32, vp *viewport)
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "d3d.go"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pkg, err := ParsePackage(dir, abi.WindowsAMD64)
+	if err != nil {
+		t.Fatalf("ParsePackage: %v", err)
+	}
+	if len(pkg.Calls) != 2 || pkg.Calls[0].COMSlot != 13 || pkg.Calls[1].COMSlot != 44 {
+		t.Fatalf("COM calls = %+v", pkg.Calls)
+	}
+	if pkg.Calls[0].Conv != abi.ConvCOM || len(pkg.Calls[0].Params) != 4 {
+		t.Fatalf("drawIndexed = %+v", pkg.Calls[0])
+	}
+}
