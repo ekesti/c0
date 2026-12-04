@@ -15,12 +15,14 @@ import (
 	"github.com/ekesti/c0/internal/emit"
 )
 
-const puregoMod = `module example.com/c0oracle
-
-go 1.27.3
-
-require github.com/ebitengine/purego v0.11.1
-`
+func oracleGoMod(t *testing.T) string {
+	t.Helper()
+	repoRoot, err := filepath.Abs(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return "module example.com/c0oracle\n\ngo 1.27.3\n\nrequire (\n\tgithub.com/ebitengine/purego v0.11.1\n\tgithub.com/ekesti/c0 v0.0.0\n)\n\nreplace github.com/ekesti/c0 => " + filepath.ToSlash(repoRoot) + "\n"
+}
 
 const puregoSum = `github.com/ebitengine/purego v0.11.1 h1:2zpWRSQNVKN4eKsKO9eM1ILDgWfYMY9GwqRmK6XeQ/0=
 github.com/ebitengine/purego v0.11.1/go.mod h1:DCHPP08djqhNSoTfImcnHYQRZmd0qhakvrozqaEYhGQ=
@@ -216,7 +218,7 @@ int *get_errno_ptr(void) { return &errno; }
 `
 	soPath := compileCSharedLib(t, dir, cSrc)
 
-	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(puregoMod), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(oracleGoMod(t)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "go.sum"), []byte(puregoSum), 0o644); err != nil {
@@ -863,7 +865,7 @@ func TestFuzz80Signatures(t *testing.T) {
 	testBuf.WriteString("}\n")
 
 	soPath := compileCSharedLib(t, dir, cBuf.String())
-	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(puregoMod), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(oracleGoMod(t)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "go.sum"), []byte(puregoSum), 0o644); err != nil {

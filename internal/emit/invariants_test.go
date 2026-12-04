@@ -86,7 +86,11 @@ type uiaSetValueCB func(this uintptr, value float64) uintptr
 func uiaFromPointImpl(this uintptr, x, y float64, out uintptr) uintptr { return 0 }
 func uiaSetValueImpl(this uintptr, value float64) uintptr                { return 0 }
 `
-	const mod = "module example.com/etchpat\n\ngo 1.27.3\n\nrequire github.com/ebitengine/purego v0.11.1\n"
+	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mod := "module example.com/etchpat\n\ngo 1.27.3\n\nrequire (\n\tgithub.com/ebitengine/purego v0.11.1\n\tgithub.com/ekesti/c0 v0.0.0\n)\n\nreplace github.com/ekesti/c0 => " + filepath.ToSlash(repoRoot) + "\n"
 	const sum = "github.com/ebitengine/purego v0.11.1 h1:2zpWRSQNVKN4eKsKO9eM1ILDgWfYMY9GwqRmK6XeQ/0=\ngithub.com/ebitengine/purego v0.11.1/go.mod h1:DCHPP08djqhNSoTfImcnHYQRZmd0qhakvrozqaEYhGQ=\n"
 
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(mod), 0o644); err != nil {

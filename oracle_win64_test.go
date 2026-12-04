@@ -31,7 +31,11 @@ func TestOracleWin64UnderWine(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	winMod := "module example.com/c0win\n\ngo 1.27.3\n"
+	repoRoot, err := filepath.Abs(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	winMod := "module example.com/c0win\n\ngo 1.27.3\n\nrequire github.com/ekesti/c0 v0.0.0\n\nreplace github.com/ekesti/c0 => " + filepath.ToSlash(repoRoot) + "\n"
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(winMod), 0o644); err != nil {
 		t.Fatal(err)
 	}
