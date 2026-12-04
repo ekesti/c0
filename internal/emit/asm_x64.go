@@ -143,8 +143,9 @@ func emitAMD64CallStub(b *bytes.Buffer, target abi.Target, c spec.CallSpec, plan
 		}
 	}
 	if plan.CaptureErrno && target.IsWindows() {
-		// Read Windows TEB->LastErrorValue (offset 0x68 in GS on amd64).
-		b.WriteString("\tMOVL 0x68(GS), AX\n")
+		// Read Windows TEB->LastErrorValue via canonical TEB self-pointer 0x30(GS) -> 0x68(AX).
+		b.WriteString("\tMOVQ 0x30(GS), AX\n")
+		b.WriteString("\tMOVL 0x68(AX), AX\n")
 		fmt.Fprintf(b, "\tMOVQ AX, %d(R11)\n", fl.ErrnoOff)
 	}
 
