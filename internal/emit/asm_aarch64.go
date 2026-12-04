@@ -130,10 +130,19 @@ func emitARM64CallStub(b *bytes.Buffer, target abi.Target, c spec.CallSpec, plan
 			}
 		}
 	}
-	if plan.CaptureErrno && target.IsWindows() {
-		// Windows ARM64 TEB pointer is in R18; LastErrorValue is at offset 0x68.
-		b.WriteString("\tMOVWU 0x68(R18), R10\n")
-		fmt.Fprintf(b, "\tMOVD R10, %d(R9)\n", fl.ErrnoOff)
+	if plan.CaptureErrno {
+		if target.IsWindows() {
+			// Windows ARM64 TEB pointer is in R18; LastErrorValue is at offset 0x68.
+			b.WriteString("\tMOVWU 0x68(R18), R10\n")
+			fmt.Fprintf(b, "\tMOVD R10, %d(R9)\n", fl.ErrnoOff)
+		} else {
+			// Unix: frame.errno initially carries __errno_location / __error function address.
+			fmt.Fprintf(b, "\tMOVD %d(R9), R10\n", fl.ErrnoOff)
+			b.WriteString("\tBL (R10)\n")
+			fmt.Fprintf(b, "\tMOVD %d(RSP), R9\n", fl.SavedFrameOff)
+			b.WriteString("\tMOVWU (R0), R10\n")
+			fmt.Fprintf(b, "\tMOVD R10, %d(R9)\n", fl.ErrnoOff)
+		}
 	}
 
 	emitARM64LoadPair(b, "R29", "R30", fpOff)

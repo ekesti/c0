@@ -142,11 +142,20 @@ func emitAMD64CallStub(b *bytes.Buffer, target abi.Target, c spec.CallSpec, plan
 			}
 		}
 	}
-	if plan.CaptureErrno && target.IsWindows() {
-		// Read Windows TEB->LastErrorValue via canonical TEB self-pointer 0x30(GS) -> 0x68(AX).
-		b.WriteString("\tMOVQ 0x30(GS), AX\n")
-		b.WriteString("\tMOVL 0x68(AX), AX\n")
-		fmt.Fprintf(b, "\tMOVQ AX, %d(R11)\n", fl.ErrnoOff)
+	if plan.CaptureErrno {
+		if target.IsWindows() {
+			// Read Windows TEB->LastErrorValue via canonical TEB self-pointer 0x30(GS) -> 0x68(AX).
+			b.WriteString("\tMOVQ 0x30(GS), AX\n")
+			b.WriteString("\tMOVL 0x68(AX), AX\n")
+			fmt.Fprintf(b, "\tMOVQ AX, %d(R11)\n", fl.ErrnoOff)
+		} else {
+			// Unix: frame.errno initially carries __errno_location / __error function address.
+			fmt.Fprintf(b, "\tMOVQ %d(R11), R10\n", fl.ErrnoOff)
+			b.WriteString("\tCALL R10\n")
+			fmt.Fprintf(b, "\tMOVQ %d(SP), R11\n", fl.SavedFrameOff)
+			b.WriteString("\tMOVL (AX), AX\n")
+			fmt.Fprintf(b, "\tMOVQ AX, %d(R11)\n", fl.ErrnoOff)
+		}
 	}
 
 	b.WriteString("\tXORL AX, AX\n")

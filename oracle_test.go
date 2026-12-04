@@ -66,6 +66,7 @@ func TestOracleCallsCallbacksAndBenchmarks(t *testing.T) {
 	cSrc := `#include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include <errno.h>
 #include <emmintrin.h>
 
 typedef struct { int64_t a; int64_t b; } PairInt;
@@ -185,6 +186,12 @@ double invoke_leaf_getters(const RunMetrics *m, getter_fn_t ga, getter_fn_t gd, 
 // Minimal fast scalar call for benchmarking.
 int64_t bench_add2(int64_t a, int64_t b) { return a + b; }
 double bench_mix4(int64_t a, double b, int64_t c, double d) { return (double)a + b + (double)c + d; }
+
+int32_t fail_with_errno(int32_t code) {
+    errno = code;
+    return -1;
+}
+int *get_errno_ptr(void) { return &errno; }
 `
 	soPath := compileCSharedLib(t, dir, cSrc)
 
@@ -270,8 +277,12 @@ type RunMetrics struct {
 	Width   float64
 }
 
+var errnoLocFn uintptr
+
 //c0:c noreenter
 type oracleAPI interface {
+	//c0:opt errno=errnoLocFn
+	cFailWithErrno(fn uintptr, code int32) int32
 	cCheckStackAlign(fn uintptr, a, b float64) float64
 	cMixScalars(fn uintptr, flag bool, i8 int8, u16 uint16, i32 int32, i64 int64, f32 float32, f64 float64, out *int32) float64
 	cManyArgs(fn uintptr, a0, a1, a2, a3, a4, a5, a6, a7, a8 int64, f0, f1, f2, f3, f4, f5, f6, f7, f8 float64) float64
@@ -381,6 +392,11 @@ func sym(tb testing.TB, h uintptr, name string) uintptr {
 
 func TestAllABIPaths(t *testing.T) {
 	h := openOracle(t)
+	errnoLocFn = sym(t, h, "get_errno_ptr")
+
+	if r, e := cFailWithErrno(sym(t, h, "fail_with_errno"), 22); r != -1 || e != 22 {
+		t.Fatalf("fail_with_errno(22) = (%%d, %%d), want (-1, 22)", r, e)
+	}
 
 	if got := cCheckStackAlign(sym(t, h, "check_stack_align"), 3.25, 4.5); got != 12.25 {
 		t.Fatalf("check_stack_align = %%v, want 12.25", got)
@@ -626,38 +642,64 @@ func TestOracleDifferentialFuzzer(t *testing.T) {
 		},
 		{
 			goName: "S6", cName: "S6",
-			cExpr:  func(v string) string { return fmt.Sprintf("((uint64_t)(uint32_t)%s.a ^ ((uint64_t)(uint16_t)%s.b << 17))", v, v) },
-			goExpr: func(v string) string { return fmt.Sprintf("(uint64(uint32(%s.A)) ^ (uint64(uint16(%s.B)) << 17))", v, v) },
+			cExpr: func(v string) string {
+				return fmt.Sprintf("((uint64_t)(uint32_t)%s.a ^ ((uint64_t)(uint16_t)%s.b << 17))", v, v)
+			},
+			goExpr: func(v string) string {
+				return fmt.Sprintf("(uint64(uint32(%s.A)) ^ (uint64(uint16(%s.B)) << 17))", v, v)
+			},
 			cMake:  func(s uint64) string { return fmt.Sprintf("(S6){%d, %d}", int32(s), int16(s>>16)) },
 			goMake: func(s uint64) string { return fmt.Sprintf("S6{A: %d, B: %d}", int32(s), int16(s>>16)) },
 		},
 		{
 			goName: "S12F", cName: "S12F",
-			cExpr:  func(v string) string { return fmt.Sprintf("((uint64_t)(int64_t)%s.a + (uint64_t)(int64_t)%s.b*3 + (uint64_t)(int64_t)%s.c*7)", v, v, v) },
-			goExpr: func(v string) string { return fmt.Sprintf("(uint64(int64(%s.A)) + uint64(int64(%s.B))*3 + uint64(int64(%s.C))*7)", v, v, v) },
-			cMake:  func(s uint64) string { return fmt.Sprintf("(S12F){(float)%d, (float)%d, (float)%d}", int(s%97)-40, int((s>>8)%97)-40, int((s>>16)%97)-40) },
-			goMake: func(s uint64) string { return fmt.Sprintf("S12F{A: %d, B: %d, C: %d}", int(s%97)-40, int((s>>8)%97)-40, int((s>>16)%97)-40) },
+			cExpr: func(v string) string {
+				return fmt.Sprintf("((uint64_t)(int64_t)%s.a + (uint64_t)(int64_t)%s.b*3 + (uint64_t)(int64_t)%s.c*7)", v, v, v)
+			},
+			goExpr: func(v string) string {
+				return fmt.Sprintf("(uint64(int64(%s.A)) + uint64(int64(%s.B))*3 + uint64(int64(%s.C))*7)", v, v, v)
+			},
+			cMake: func(s uint64) string {
+				return fmt.Sprintf("(S12F){(float)%d, (float)%d, (float)%d}", int(s%97)-40, int((s>>8)%97)-40, int((s>>16)%97)-40)
+			},
+			goMake: func(s uint64) string {
+				return fmt.Sprintf("S12F{A: %d, B: %d, C: %d}", int(s%97)-40, int((s>>8)%97)-40, int((s>>16)%97)-40)
+			},
 		},
 		{
 			goName: "S16IF", cName: "S16IF",
-			cExpr:  func(v string) string { return fmt.Sprintf("((uint64_t)(uint32_t)%s.a ^ ((uint64_t)(int64_t)%s.b << 9))", v, v) },
+			cExpr: func(v string) string {
+				return fmt.Sprintf("((uint64_t)(uint32_t)%s.a ^ ((uint64_t)(int64_t)%s.b << 9))", v, v)
+			},
 			goExpr: func(v string) string { return fmt.Sprintf("(uint64(uint32(%s.A)) ^ (uint64(int64(%s.B)) << 9))", v, v) },
 			cMake:  func(s uint64) string { return fmt.Sprintf("(S16IF){%d, (double)%d}", int32(s), int((s>>12)%997)-500) },
 			goMake: func(s uint64) string { return fmt.Sprintf("S16IF{A: %d, B: %d}", int32(s), int((s>>12)%997)-500) },
 		},
 		{
 			goName: "S16FI", cName: "S16FI",
-			cExpr:  func(v string) string { return fmt.Sprintf("((uint64_t)(int64_t)%s.a ^ ((uint64_t)(uint32_t)%s.b << 11))", v, v) },
-			goExpr: func(v string) string { return fmt.Sprintf("(uint64(int64(%s.A)) ^ (uint64(uint32(%s.B)) << 11))", v, v) },
+			cExpr: func(v string) string {
+				return fmt.Sprintf("((uint64_t)(int64_t)%s.a ^ ((uint64_t)(uint32_t)%s.b << 11))", v, v)
+			},
+			goExpr: func(v string) string {
+				return fmt.Sprintf("(uint64(int64(%s.A)) ^ (uint64(uint32(%s.B)) << 11))", v, v)
+			},
 			cMake:  func(s uint64) string { return fmt.Sprintf("(S16FI){(double)%d, %d}", int(s%997)-500, int32(s>>16)) },
 			goMake: func(s uint64) string { return fmt.Sprintf("S16FI{A: %d, B: %d}", int(s%997)-500, int32(s>>16)) },
 		},
 		{
 			goName: "S32", cName: "S32",
-			cExpr:  func(v string) string { return fmt.Sprintf("((uint64_t)(int64_t)%s.a + (uint64_t)(int64_t)%s.b*5 + %s.c*11 + (uint64_t)(int64_t)%s.d*13)", v, v, v, v) },
-			goExpr: func(v string) string { return fmt.Sprintf("(uint64(int64(%s.A)) + uint64(int64(%s.B))*5 + %s.C*11 + uint64(int64(%s.D))*13)", v, v, v, v) },
-			cMake:  func(s uint64) string { return fmt.Sprintf("(S32){(double)%d, (double)%d, %dULL, (double)%d}", int(s%500)-200, int((s>>8)%500)-200, s^0x5555, int((s>>16)%500)-200) },
-			goMake: func(s uint64) string { return fmt.Sprintf("S32{A: %d, B: %d, C: %d, D: %d}", int(s%500)-200, int((s>>8)%500)-200, s^0x5555, int((s>>16)%500)-200) },
+			cExpr: func(v string) string {
+				return fmt.Sprintf("((uint64_t)(int64_t)%s.a + (uint64_t)(int64_t)%s.b*5 + %s.c*11 + (uint64_t)(int64_t)%s.d*13)", v, v, v, v)
+			},
+			goExpr: func(v string) string {
+				return fmt.Sprintf("(uint64(int64(%s.A)) + uint64(int64(%s.B))*5 + %s.C*11 + uint64(int64(%s.D))*13)", v, v, v, v)
+			},
+			cMake: func(s uint64) string {
+				return fmt.Sprintf("(S32){(double)%d, (double)%d, %dULL, (double)%d}", int(s%500)-200, int((s>>8)%500)-200, s^0x5555, int((s>>16)%500)-200)
+			},
+			goMake: func(s uint64) string {
+				return fmt.Sprintf("S32{A: %d, B: %d, C: %d, D: %d}", int(s%500)-200, int((s>>8)%500)-200, s^0x5555, int((s>>16)%500)-200)
+			},
 		},
 	}
 

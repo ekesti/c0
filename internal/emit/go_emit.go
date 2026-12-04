@@ -268,6 +268,10 @@ func emitCallGo(b *bytes.Buffer, target abi.Target, c spec.CallSpec, plan *abi.C
 		}
 	}
 
+	if c.CaptureErrno && c.ErrnoFnExpr != "" {
+		fmt.Fprintf(b, "\tf.errno = uintptr(%s)\n", c.ErrnoFnExpr)
+	}
+
 	if c.NoReenter {
 		fmt.Fprintf(b, "\t_c0_cgocall(%s, unsafe.Pointer(&f))\n", abi0Var)
 	} else {

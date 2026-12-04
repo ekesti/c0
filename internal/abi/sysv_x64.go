@@ -12,10 +12,10 @@ const (
 )
 
 var (
-	sysvGPRegs  = [...]Reg{RegDI, RegSI, RegDX, RegCX, RegR8, RegR9}
-	sysvFPRegs  = [...]Reg{RegX0, RegX1, RegX2, RegX3, RegX4, RegX5, RegX6, RegX7}
-	sysvRetGP   = [...]Reg{RegAX, RegDX}
-	sysvRetFP   = [...]Reg{RegX0, RegX1}
+	sysvGPRegs = [...]Reg{RegDI, RegSI, RegDX, RegCX, RegR8, RegR9}
+	sysvFPRegs = [...]Reg{RegX0, RegX1, RegX2, RegX3, RegX4, RegX5, RegX6, RegX7}
+	sysvRetGP  = [...]Reg{RegAX, RegDX}
+	sysvRetFP  = [...]Reg{RegX0, RegX1}
 )
 
 func lowerSysVAMD64(params []*Type, res *Type) (locs []ParamLoc, ret RetLoc, stackBytes int64, numXMM int) {
@@ -39,9 +39,10 @@ func lowerSysVAMD64(params []*Type, res *Type) (locs []ParamLoc, ret RetLoc, sta
 
 		needGP, needFP := 0, 0
 		for _, c := range classes {
-			if c == sysvInteger {
+			switch c {
+			case sysvInteger:
 				needGP++
-			} else if c == sysvSSE {
+			case sysvSSE:
 				needFP++
 			}
 		}

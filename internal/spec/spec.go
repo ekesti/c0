@@ -41,6 +41,7 @@ type CallSpec struct {
 	Conv         abi.CallConv // ConvC, ConvObjC, ConvCOM
 	NoReenter    bool         // True => stack frame + //go:noescape (0 allocs, no pool)
 	CaptureErrno bool         // True => return trailing uintptr errno
+	ErrnoFnExpr  string       // Unix __errno_location / __error uintptr expr (optional on Windows)
 	FnExpr       string       // Package-level uintptr expression (empty => explicit fn uintptr arg 0)
 	FnStretExpr  string       // Optional darwin/amd64 objc_msgSend_stret / objc_msgSendSuper_stret expression
 	ExplicitFn   bool         // True when Go wrapper takes fn uintptr as first parameter

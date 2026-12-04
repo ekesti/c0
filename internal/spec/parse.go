@@ -243,7 +243,11 @@ func parseInterfaceDecl(
 	}
 
 	defaultNoReenter := hasFlag(attrs, "noreenter")
-	defaultErrno := hasFlag(attrs, "errno")
+	defaultErrno := hasFlag(attrs, "errno") || attrs["errno"] != ""
+	defaultErrnoFn := ""
+	if v := attrs["errno"]; v != "" && v != "true" {
+		defaultErrnoFn = v
+	}
 	msgSendExpr := attrs["msgSend"]
 	msgSendStretExpr := attrs["msgSendStret"]
 	msgSendSuperExpr := attrs["msgSendSuper"]
@@ -320,7 +324,14 @@ func parseInterfaceDecl(
 		if hasFlag(mAttrs, "reenter") {
 			noReenter = false
 		}
-		captureErrno := defaultErrno || hasFlag(mAttrs, "errno")
+		captureErrno := defaultErrno || hasFlag(mAttrs, "errno") || mAttrs["errno"] != ""
+		errnoFn := defaultErrnoFn
+		if v := mAttrs["errno"]; v != "" && v != "true" {
+			errnoFn = v
+		}
+		if captureErrno && !p.Target.IsWindows() && errnoFn == "" {
+			return fmt.Errorf("method %s: errno on %s requires errno=<errnoLocationFnExpr> (e.g. dlsym __errno_location or __error)", mName, p.Target)
+		}
 
 		goParams, err := extractParams(fset, ft.Params, sig.Params(), sizes, fileImports, neededImports)
 		if err != nil {
@@ -336,6 +347,7 @@ func parseInterfaceDecl(
 			Conv:         conv,
 			NoReenter:    noReenter,
 			CaptureErrno: captureErrno,
+			ErrnoFnExpr:  errnoFn,
 			COMSlot:      -1,
 			GoParams:     goParams,
 			Result:       res,
