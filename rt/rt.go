@@ -89,7 +89,7 @@ func reenterGP10(v gp10Frame) uintptr {
 	return r
 }
 
-func GP0(fn uintptr) uintptr { return callGP6(gp6Frame{fn: fn}) }
+func GP0(fn uintptr) uintptr     { return callGP6(gp6Frame{fn: fn}) }
 func GP1(fn, a0 uintptr) uintptr { return callGP6(gp6Frame{fn: fn, a: [6]uintptr{a0}}) }
 
 func GP2(fn, a0, a1 uintptr) uintptr { return callGP6(gp6Frame{fn: fn, a: [6]uintptr{a0, a1}}) }
@@ -116,7 +116,7 @@ func GP10(fn, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9 uintptr) uintptr {
 	return callGP10(gp10Frame{fn: fn, a: [10]uintptr{a0, a1, a2, a3, a4, a5, a6, a7, a8, a9}})
 }
 
-func ReenterGP0(fn uintptr) uintptr { return reenterGP6(gp6Frame{fn: fn}) }
+func ReenterGP0(fn uintptr) uintptr     { return reenterGP6(gp6Frame{fn: fn}) }
 func ReenterGP1(fn, a0 uintptr) uintptr { return reenterGP6(gp6Frame{fn: fn, a: [6]uintptr{a0}}) }
 
 func ReenterGP2(fn, a0, a1 uintptr) uintptr {
