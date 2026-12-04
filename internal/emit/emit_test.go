@@ -1,0 +1,190 @@
+package emit
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+
+	"github.com/ekesti/c0/internal/abi"
+)
+
+func TestGenerateAndCrossCompileAllTargets(t *testing.T) {
+	// Place the temporary test package inside a temp dir that shares the module
+	// cache (purego v0.11.1) so we can cross-compile all 6 targets with CGO_ENABLED=0.
+	dir := t.TempDir()
+
+	goMod := `module example.com/c0test
+
+go 1.27.3
+
+require github.com/ebitengine/purego v0.11.1
+`
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const puregoSum = `github.com/ebitengine/purego v0.11.1 h1:2zpWRSQNVKN4eKsKO9eM1ILDgWfYMY9GwqRmK6XeQ/0=
+github.com/ebitengine/purego v0.11.1/go.mod h1:DCHPP08djqhNSoTfImcnHYQRZmd0qhakvrozqaEYhGQ=
+`
+	if err := os.WriteFile(filepath.Join(dir, "go.sum"), []byte(puregoSum), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Common cross-platform C spec (all 6 targets)
+	commonSrc := `package c0test
+
+import (
+	"structs"
+	"unsafe"
+)
+
+//c0:layout
+type Point2D struct {
+	_ structs.HostLayout
+	X float64
+	Y float64
+}
+
+//c0:layout
+type Rect4D struct {
+	_      structs.HostLayout
+	Origin Point2D
+	Size   Point2D
+}
+
+type Viewport struct {
+	_                                      structs.HostLayout
+	OriginX, OriginY, Width, Height, Z0, Z1 float64
+}
+
+type Mixed16 struct {
+	_ structs.HostLayout
+	A int32
+	B float64
+}
+
+type RunMetrics struct {
+	_       structs.HostLayout
+	Ascent  float64
+	Descent float64
+	Width   float64
+}
+
+var fnStatic uintptr
+
+//c0:c noreenter
+type cFast interface {
+	//c0:fn fnStatic
+	callScalar(a int32, b float64, p unsafe.Pointer) int64
+	callDynamic(fn uintptr, r Rect4D, vp Viewport, m Mixed16) Rect4D
+	callManyArgs(fn uintptr, a0, a1, a2, a3, a4, a5, a6, a7, a8 int64, f0, f1, f2, f3, f4, f5, f6, f7, f8 float64) float64
+	//c0:opt reenter
+	callReentrant(fn uintptr, x float64) Mixed16
+}
+
+//c0:callback target=onSimpleCB
+type SimpleCB func(a uintptr, x, y float64, out uintptr) uintptr
+
+func onSimpleCB(a uintptr, x, y float64, out uintptr) uintptr { return a }
+
+//c0:callback target=onFloatRetCB
+type FloatRetCB func(a int32, b float64) float64
+
+func onFloatRetCB(a int32, b float64) float64 { return float64(a) + b }
+
+//c0:callback target=onStructCB
+type StructCB func(r Rect4D, m Mixed16) Rect4D
+
+func onStructCB(r Rect4D, m Mixed16) Rect4D { return r }
+
+//c0:leaf_getter field=Ascent
+type RunAscentCB func(refCon *RunMetrics) float64
+
+//c0:leaf_noop
+type RunDeallocCB func(refCon *RunMetrics)
+`
+	if err := os.WriteFile(filepath.Join(dir, "common.go"), []byte(commonSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Darwin-only ObjC spec
+	darwinSrc := `//go:build darwin
+
+package c0test
+
+import "github.com/ebitengine/purego/objc"
+
+type id = objc.ID
+
+var msgSendAddr uintptr
+
+//c0:objc msgSend=msgSendAddr noreenter
+type darwinObjC interface {
+	//c0:sel setViewport:
+	setViewport(enc id, vp Viewport)
+	//c0:sel frame
+	getFrame(view id) Rect4D
+	msgExplicitSel(view id, s objc.SEL, r Rect4D) Rect4D
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "darwin_objc.go"), []byte(darwinSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Windows-only COM spec (including COM >8B struct return -> sret in RDX!)
+	winSrc := `//go:build windows
+
+package c0test
+
+type Desc24 struct {
+	W, H, D uint64
+}
+
+//c0:com noreenter
+type d3dContext interface {
+	//c0:slot 13
+	drawIndexed(self uintptr, indexCount, startIndex uint32, baseVertex int32)
+	//c0:slot 10
+	getDesc(self uintptr) Desc24
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "win_com.go"), []byte(winSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	written, err := GenerateDir(dir, nil, Options{Prefix: "zz"})
+	if err != nil {
+		t.Fatalf("GenerateDir: %v", err)
+	}
+	// 6 targets * 3 files (.go, .s, _layout_test.go) = 18 files
+	if len(written) != 18 {
+		t.Fatalf("wrote %d files (%v), want 18", len(written), written)
+	}
+
+	// Cross-compile AND assemble every target (including test binaries for layout tests).
+	for _, target := range abi.AllTargets {
+		t.Run(target.String(), func(t *testing.T) {
+			cmd := exec.Command("go", "test", "-c", "-o", os.DevNull, ".")
+			cmd.Dir = dir
+			cmd.Env = append(os.Environ(),
+				"GOOS="+target.OS,
+				"GOARCH="+target.Arch,
+				"CGO_ENABLED=0",
+			)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("cross-compile %s failed: %v\n%s", target, err, out)
+			}
+
+			vet := exec.Command("go", "vet", ".")
+			vet.Dir = dir
+			vet.Env = append(os.Environ(),
+				"GOOS="+target.OS,
+				"GOARCH="+target.Arch,
+				"CGO_ENABLED=0",
+			)
+			if out, err := vet.CombinedOutput(); err != nil {
+				t.Fatalf("go vet %s failed: %v\n%s", target, err, out)
+			}
+		})
+	}
+}
