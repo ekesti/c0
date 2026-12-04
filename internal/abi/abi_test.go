@@ -1,0 +1,292 @@
+package abi
+
+import "testing"
+
+func cgSizeType() *Type {
+	return StructType("CGSize", []Field{
+		{Name: "Width", Type: Float64Type()},
+		{Name: "Height", Type: Float64Type()},
+	})
+}
+
+func nsRectType() *Type {
+	pt := StructType("NSPoint", []Field{
+		{Name: "X", Type: Float64Type()},
+		{Name: "Y", Type: Float64Type()},
+	})
+	return StructType("NSRect", []Field{
+		{Name: "Origin", Type: pt},
+		{Name: "Size", Type: cgSizeType()},
+	})
+}
+
+func mtlViewportType() *Type {
+	return StructType("MTLViewport", []Field{
+		{Name: "OriginX", Type: Float64Type()},
+		{Name: "OriginY", Type: Float64Type()},
+		{Name: "Width", Type: Float64Type()},
+		{Name: "Height", Type: Float64Type()},
+		{Name: "ZNear", Type: Float64Type()},
+		{Name: "ZFar", Type: Float64Type()},
+	})
+}
+
+func mtlSizeType() *Type {
+	return StructType("MTLSize", []Field{
+		{Name: "Width", Type: Uint64Type()},
+		{Name: "Height", Type: Uint64Type()},
+		{Name: "Depth", Type: Uint64Type()},
+	})
+}
+
+func frameRateRangeType() *Type {
+	return StructType("CAFrameRateRange", []Field{
+		{Name: "Minimum", Type: Float32Type()},
+		{Name: "Maximum", Type: Float32Type()},
+		{Name: "Preferred", Type: Float32Type()},
+	})
+}
+
+func TestStructLayoutAndHFA(t *testing.T) {
+	rect := nsRectType()
+	if rect.Size != 32 || rect.Align != 8 {
+		t.Fatalf("NSRect size/align = %d/%d, want 32/8", rect.Size, rect.Align)
+	}
+	kind, count, ok := rect.HFA()
+	if !ok || kind != Float64 || count != 4 {
+		t.Fatalf("NSRect HFA = (%v, %d, %v), want (Float64, 4, true)", kind, count, ok)
+	}
+
+	vp := mtlViewportType()
+	if vp.Size != 48 {
+		t.Fatalf("MTLViewport size = %d, want 48", vp.Size)
+	}
+	if _, _, ok := vp.HFA(); ok {
+		t.Fatalf("MTLViewport (6x float64) must not be an HFA")
+	}
+
+	fr := frameRateRangeType()
+	if fr.Size != 12 || fr.Align != 4 {
+		t.Fatalf("CAFrameRateRange size/align = %d/%d, want 12/4", fr.Size, fr.Align)
+	}
+	if kind, count, ok := fr.HFA(); !ok || kind != Float32 || count != 3 {
+		t.Fatalf("CAFrameRateRange HFA = (%v, %d, %v), want (Float32, 3, true)", kind, count, ok)
+	}
+
+	mixed := StructType("Mixed", []Field{
+		{Name: "A", Type: Int32Type()},
+		{Name: "B", Type: Float64Type()},
+	})
+	if mixed.Size != 16 || mixed.Fields[1].Offset != 8 {
+		t.Fatalf("Mixed size/off = %d/%d, want 16/8", mixed.Size, mixed.Fields[1].Offset)
+	}
+	if _, _, ok := mixed.HFA(); ok {
+		t.Fatalf("Mixed int+float struct must not be HFA")
+	}
+}
+
+func TestSysVAMD64Lowering(t *testing.T) {
+	// 1. Mixed 16B struct {int32, float64} -> eightbyte 0 INTEGER (DI), eightbyte 1 SSE (X0)
+	mixed := StructType("Mixed", []Field{
+		{Name: "A", Type: Int32Type()},
+		{Name: "B", Type: Float64Type()},
+	})
+	plan, err := LowerCall(LinuxAMD64, ConvC, Signature{
+		Params: []*Type{mixed, Float32Type(), Int64Type()},
+		Result: mixed,
+	})
+	if err != nil {
+		t.Fatalf("LowerCall: %v", err)
+	}
+	if got := plan.Params[0].Pieces; len(got) != 2 || got[0].Reg != RegDI || got[1].Reg != RegX0 {
+		t.Fatalf("param[0] pieces = %+v, want [DI, X0]", got)
+	}
+	if got := plan.Params[1].Pieces; len(got) != 1 || got[0].Reg != RegX1 {
+		t.Fatalf("param[1] pieces = %+v, want [X1]", got)
+	}
+	if got := plan.Params[2].Pieces; len(got) != 1 || got[0].Reg != RegSI {
+		t.Fatalf("param[2] pieces = %+v, want [SI]", got)
+	}
+	if plan.Result.Mode != RetDirect || len(plan.Result.Pieces) != 2 ||
+		plan.Result.Pieces[0].Reg != RegAX || plan.Result.Pieces[1].Reg != RegX0 {
+		t.Fatalf("result = %+v, want direct [AX, X0]", plan.Result)
+	}
+	if plan.NumXMMRegs != 2 {
+		t.Fatalf("NumXMMRegs = %d, want 2", plan.NumXMMRegs)
+	}
+
+	// 2. >16B NSRect return + >16B NSRect arg -> sret consumes DI, arg goes to stack
+	rect := nsRectType()
+	plan, err = LowerCall(DarwinAMD64, ConvObjC, Signature{
+		Params: []*Type{UintptrType(), UintptrType(), rect},
+		Result: rect,
+	})
+	if err != nil {
+		t.Fatalf("LowerCall objc NSRect: %v", err)
+	}
+	if plan.Result.Mode != RetIndirect || plan.Result.SRetReg != RegDI {
+		t.Fatalf("NSRect return = %+v, want RetIndirect in DI", plan.Result)
+	}
+	if plan.Params[0].Pieces[0].Reg != RegSI || plan.Params[1].Pieces[0].Reg != RegDX {
+		t.Fatalf("receiver/sel regs = %v/%v, want SI/DX (shifted by sret)", plan.Params[0].Pieces[0].Reg, plan.Params[1].Pieces[0].Reg)
+	}
+	if !plan.Params[2].Pieces[0].OnStack || len(plan.Params[2].Pieces) != 4 || plan.Frame.StackArgBytes != 32 {
+		t.Fatalf("NSRect arg = %+v, stackBytes=%d, want 4 stack pieces (32B)", plan.Params[2], plan.Frame.StackArgBytes)
+	}
+
+	// 3. All-or-nothing rule: 5 GP regs used, then 16B int struct needs 2 GP regs -> spills wholly to stack,
+	// leaving R9 still free for a following single int arg.
+	pair := StructType("Pair", []Field{
+		{Name: "A", Type: Int64Type()},
+		{Name: "B", Type: Int64Type()},
+	})
+	plan, err = LowerCall(LinuxAMD64, ConvC, Signature{
+		Params: []*Type{Int64Type(), Int64Type(), Int64Type(), Int64Type(), Int64Type(), pair, Int64Type()},
+		Result: VoidType(),
+	})
+	if err != nil {
+		t.Fatalf("LowerCall all-or-nothing: %v", err)
+	}
+	if !plan.Params[5].Pieces[0].OnStack || !plan.Params[5].Pieces[1].OnStack {
+		t.Fatalf("pair should spill completely to stack: %+v", plan.Params[5])
+	}
+	if plan.Params[6].Pieces[0].OnStack || plan.Params[6].Pieces[0].Reg != RegR9 {
+		t.Fatalf("param[6] should still use remaining R9: %+v", plan.Params[6])
+	}
+}
+
+func TestAAPCS64Lowering(t *testing.T) {
+	// 1. Darwin arm64 ObjC NSRect (4x float64 HFA) -> F0..F3, returned directly in F0..F3 (no sret!)
+	rect := nsRectType()
+	plan, err := LowerCall(DarwinARM64, ConvObjC, Signature{
+		Params: []*Type{UintptrType(), UintptrType(), rect},
+		Result: rect,
+	})
+	if err != nil {
+		t.Fatalf("LowerCall darwin/arm64 NSRect: %v", err)
+	}
+	if plan.Result.Mode != RetDirect || len(plan.Result.Pieces) != 4 || plan.Result.Pieces[3].Reg != RegF3 {
+		t.Fatalf("NSRect return on arm64 = %+v, want direct F0..F3", plan.Result)
+	}
+	if plan.Params[0].Pieces[0].Reg != RegA0 || plan.Params[1].Pieces[0].Reg != RegA1 {
+		t.Fatalf("receiver/sel = %v/%v, want R0/R1", plan.Params[0].Pieces[0].Reg, plan.Params[1].Pieces[0].Reg)
+	}
+	if len(plan.Params[2].Pieces) != 4 || plan.Params[2].Pieces[0].Reg != RegF0 || plan.Params[2].Pieces[3].Reg != RegF3 {
+		t.Fatalf("NSRect arg on arm64 = %+v, want F0..F3", plan.Params[2])
+	}
+
+	// 2. >16B non-HFA MTLViewport (48B) -> PassIndirect in R2 with caller copy on g0 stack
+	vp := mtlViewportType()
+	plan, err = LowerCall(DarwinARM64, ConvObjC, Signature{
+		Params: []*Type{UintptrType(), UintptrType(), vp},
+		Result: mtlSizeType(),
+	})
+	if err != nil {
+		t.Fatalf("LowerCall darwin/arm64 MTLViewport: %v", err)
+	}
+	if plan.Params[2].Mode != PassIndirect || plan.Params[2].PtrDest.Reg != RegA2 || plan.Params[2].CopySize != 48 {
+		t.Fatalf("MTLViewport arg = %+v, want PassIndirect in R2 (48B copy)", plan.Params[2])
+	}
+	if plan.Result.Mode != RetIndirect || plan.Result.SRetReg != RegA8 {
+		t.Fatalf("MTLSize (24B) return = %+v, want RetIndirect in R8", plan.Result)
+	}
+	if plan.Frame.AsmFrameSize%16 != 0 {
+		t.Fatalf("AsmFrameSize %d not 16-byte aligned", plan.Frame.AsmFrameSize)
+	}
+
+	// 3. Darwin vs Linux stack packing for sub-word spilled args (9th, 10th int32 args)
+	params := make([]*Type, 10)
+	for i := range 8 {
+		params[i] = Uint64Type()
+	}
+	params[8] = Int32Type()
+	params[9] = Int32Type()
+
+	darwinPlan, err := LowerCall(DarwinARM64, ConvC, Signature{Params: params})
+	if err != nil {
+		t.Fatalf("darwin stack pack: %v", err)
+	}
+	linuxPlan, err := LowerCall(LinuxARM64, ConvC, Signature{Params: params})
+	if err != nil {
+		t.Fatalf("linux stack pack: %v", err)
+	}
+	if darwinPlan.Params[8].Pieces[0].StackOff != 0 || darwinPlan.Params[9].Pieces[0].StackOff != 4 {
+		t.Fatalf("darwin/arm64 int32 stack offs = %d,%d, want 0,4",
+			darwinPlan.Params[8].Pieces[0].StackOff, darwinPlan.Params[9].Pieces[0].StackOff)
+	}
+	if linuxPlan.Params[8].Pieces[0].StackOff != 0 || linuxPlan.Params[9].Pieces[0].StackOff != 8 {
+		t.Fatalf("linux/arm64 int32 stack offs = %d,%d, want 0,8",
+			linuxPlan.Params[8].Pieces[0].StackOff, linuxPlan.Params[9].Pieces[0].StackOff)
+	}
+}
+
+func TestWin64AMD64Lowering(t *testing.T) {
+	// 1. Positional slot sharing: (this, x float64, y float64, out ptr, extra int32)
+	//    slot 0 -> CX, slot 1 -> X1, slot 2 -> X2, slot 3 -> R9, slot 4 -> 32(SP)
+	plan, err := LowerCall(WindowsAMD64, ConvCOM, Signature{
+		Params: []*Type{UintptrType(), Float64Type(), Float64Type(), PointerType("*int32"), Int32Type()},
+		Result: Int32Type(),
+	})
+	if err != nil {
+		t.Fatalf("LowerCall win64 COM: %v", err)
+	}
+	if plan.Params[0].Pieces[0].Reg != RegCX ||
+		plan.Params[1].Pieces[0].Reg != RegX1 ||
+		plan.Params[2].Pieces[0].Reg != RegX2 ||
+		plan.Params[3].Pieces[0].Reg != RegR9 ||
+		!plan.Params[4].Pieces[0].OnStack || plan.Params[4].Pieces[0].StackOff != 32 {
+		t.Fatalf("win64 slots mismatch: %+v", plan.Params)
+	}
+	if plan.Frame.ShadowBytes != 32 || plan.Frame.AsmFrameSize%16 != 0 {
+		t.Fatalf("win64 frame shadow/size = %d/%d", plan.Frame.ShadowBytes, plan.Frame.AsmFrameSize)
+	}
+
+	// 2. MSVC COM sret vs C sret for >8B struct return
+	desc := mtlSizeType() // 24B
+	cPlan, err := LowerCall(WindowsAMD64, ConvC, Signature{
+		Params: []*Type{UintptrType(), Int32Type()},
+		Result: desc,
+	})
+	if err != nil {
+		t.Fatalf("win64 C sret: %v", err)
+	}
+	if cPlan.Result.Mode != RetIndirect || cPlan.Result.SRetReg != RegCX ||
+		cPlan.Params[0].Pieces[0].Reg != RegDX || cPlan.Params[1].Pieces[0].Reg != RegR8 {
+		t.Fatalf("win64 C sret mismatch: ret=%+v params=%+v", cPlan.Result, cPlan.Params)
+	}
+
+	comPlan, err := LowerCall(WindowsAMD64, ConvCOM, Signature{
+		Params: []*Type{UintptrType(), Int32Type()},
+		Result: desc,
+	})
+	if err != nil {
+		t.Fatalf("win64 COM sret: %v", err)
+	}
+	if comPlan.Result.Mode != RetIndirect || comPlan.Result.SRetReg != RegDX ||
+		comPlan.Params[0].Pieces[0].Reg != RegCX || comPlan.Params[1].Pieces[0].Reg != RegR8 {
+		t.Fatalf("win64 COM sret mismatch: ret=%+v params=%+v", comPlan.Result, comPlan.Params)
+	}
+
+	// 3. 8-byte struct passes/returns directly in GP reg; 12-byte struct passes indirectly.
+	sizeF := StructType("D2D1_SIZE_F", []Field{
+		{Name: "Width", Type: Float32Type()},
+		{Name: "Height", Type: Float32Type()},
+	})
+	fr := frameRateRangeType() // 12B
+	mixPlan, err := LowerCall(WindowsAMD64, ConvC, Signature{
+		Params: []*Type{sizeF, fr},
+		Result: sizeF,
+	})
+	if err != nil {
+		t.Fatalf("win64 8B vs 12B struct: %v", err)
+	}
+	if mixPlan.Params[0].Mode != PassDirect || mixPlan.Params[0].Pieces[0].Reg != RegCX {
+		t.Fatalf("8B struct param should pass directly in CX: %+v", mixPlan.Params[0])
+	}
+	if mixPlan.Params[1].Mode != PassIndirect || mixPlan.Params[1].PtrDest.Reg != RegDX {
+		t.Fatalf("12B struct param should pass indirectly via DX: %+v", mixPlan.Params[1])
+	}
+	if mixPlan.Result.Mode != RetDirect || mixPlan.Result.Pieces[0].Reg != RegAX {
+		t.Fatalf("8B struct return should return directly in AX: %+v", mixPlan.Result)
+	}
+}

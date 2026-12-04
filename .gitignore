@@ -1,0 +1,6 @@
+.direnv/
+*.test
+*.so
+*.dylib
+*.dll
+*.exe
