@@ -113,8 +113,6 @@ func parseTypeDecl(
 			err = parseLeafGetterDecl(p, fset, tpkg, sizes, ts, attrs, fileImports, neededImports)
 		case "leaf_noop":
 			p.LeafNoops = append(p.LeafNoops, LeafNoopSpec{Name: ts.Name.Name})
-		case "layout":
-			err = parseLayoutDecl(p, tpkg, sizes, ts)
 		default:
 			err = fmt.Errorf("unknown directive //c0:%s", kind)
 		}
@@ -605,19 +603,6 @@ func parseLeafGetterDecl(
 		FieldOffset: fieldOff,
 		Result:      res,
 	})
-	return nil
-}
-
-func parseLayoutDecl(p *Package, tpkg *types.Package, sizes types.Sizes, ts *ast.TypeSpec) error {
-	obj := tpkg.Scope().Lookup(ts.Name.Name)
-	if obj == nil {
-		return fmt.Errorf("type %s not found", ts.Name.Name)
-	}
-	at, err := toABIType(obj.Type(), sizes)
-	if err != nil {
-		return err
-	}
-	p.Layouts = append(p.Layouts, LayoutSpec{GoType: ts.Name.Name, ABI: at})
 	return nil
 }
 

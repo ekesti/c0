@@ -227,35 +227,30 @@ int *get_errno_ptr(void) { return &errno; }
 
 import "structs"
 
-//c0:layout
 type PairInt struct {
 	_ structs.HostLayout
 	A int64
 	B int64
 }
 
-//c0:layout
 type PairFloat struct {
 	_ structs.HostLayout
 	X float64
 	Y float64
 }
 
-//c0:layout
 type MixedIntFloat struct {
 	_ structs.HostLayout
 	A int32
 	B float64
 }
 
-//c0:layout
 type MixedFloatInt struct {
 	_ structs.HostLayout
 	A float64
 	B int32
 }
 
-//c0:layout
 type ThreeFloats struct {
 	_ structs.HostLayout
 	A float32
@@ -263,14 +258,12 @@ type ThreeFloats struct {
 	C float32
 }
 
-//c0:layout
 type Odd6 struct {
 	_ structs.HostLayout
 	A int32
 	B int16
 }
 
-//c0:layout
 type Rect4D struct {
 	_ structs.HostLayout
 	X float64
@@ -279,7 +272,6 @@ type Rect4D struct {
 	H float64
 }
 
-//c0:layout
 type Viewport48 struct {
 	_  structs.HostLayout
 	OX float64
@@ -290,7 +282,6 @@ type Viewport48 struct {
 	Z1 float64
 }
 
-//c0:layout
 type RunMetrics struct {
 	_       structs.HostLayout
 	Ascent  float64

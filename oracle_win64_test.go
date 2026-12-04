@@ -45,7 +45,6 @@ import (
 	"unsafe"
 )
 
-//c0:layout
 type Desc24 struct {
 	_ structs.HostLayout
 	W uint64

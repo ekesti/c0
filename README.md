@@ -53,7 +53,6 @@ type myCB func(a int32, b float64) float64
 | `//c0:callback` | `type ... func(...)` | `target=<goFunc>` (required), `conv=c\|com`, `targets=...` |
 | `//c0:leaf_getter` | `type ... func(*T) R` | `field=<Name>` or `index=<N>` (one required), `targets=...` |
 | `//c0:leaf_noop` | `type ... func(...)` | `targets=...` |
-| `//c0:layout` | `type ... struct` | `targets=...` |
 
 Inside an `interface` or `var (...)` block, individual items also accept `//c0:fn <expr>`, `//c0:sel <name>` (`selVar=<var>`, `super`), `//c0:slot <N>`, and `//c0:opt` (`noreenter` / `reenter` / `errno[=<expr>]` / `super`).
 

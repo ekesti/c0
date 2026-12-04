@@ -39,14 +39,12 @@ import (
 	"unsafe"
 )
 
-//c0:layout
 type Point2D struct {
 	_ structs.HostLayout
 	X float64
 	Y float64
 }
 
-//c0:layout
 type Rect4D struct {
 	_      structs.HostLayout
 	Origin Point2D
@@ -169,15 +167,15 @@ type d3dContext interface {
 	if err != nil {
 		t.Fatalf("GenerateDir: %v", err)
 	}
-	// 6 targets * 3 files (.go, .s, _layout_test.go) = 18 files
-	if len(written) != 18 {
-		t.Fatalf("wrote %d files (%v), want 18", len(written), written)
+	// 6 targets * 2 files (.go, .s) = 12 files
+	if len(written) != 12 {
+		t.Fatalf("wrote %d files (%v), want 12", len(written), written)
 	}
 
-	// Cross-compile AND assemble every target (including test binaries for layout tests).
+	// Cross-compile AND assemble every target.
 	for _, target := range abi.AllTargets {
 		t.Run(target.String(), func(t *testing.T) {
-			cmd := exec.Command("go", "test", "-c", "-o", filepath.Join(t.TempDir(), "c0test.bin"), ".")
+			cmd := exec.Command("go", "build", ".")
 			cmd.Dir = dir
 			cmd.Env = append(os.Environ(),
 				"GOOS="+target.OS,

@@ -21,8 +21,8 @@ type OutputFile struct {
 	Content []byte
 }
 
-// GenerateTarget produces all Go, Plan 9 assembly, and optional layout test
-// files for one parsed package and target.
+// GenerateTarget produces the Go and Plan 9 assembly files for one parsed
+// package and target.
 func GenerateTarget(pkg *spec.Package, opts Options) ([]OutputFile, error) {
 	if pkg.IsEmpty() {
 		return nil, nil
@@ -73,22 +73,10 @@ func GenerateTarget(pkg *spec.Package, opts Options) ([]OutputFile, error) {
 		return nil, fmt.Errorf("unsupported arch %s", pkg.Target.Arch)
 	}
 
-	out := []OutputFile{
+	return []OutputFile{
 		{Name: fmt.Sprintf("%s_c0_%s.go", prefix, tag), Content: goSrc},
 		{Name: fmt.Sprintf("%s_c0_%s.s", prefix, tag), Content: asmSrc},
-	}
-
-	if len(pkg.Layouts) > 0 {
-		layoutSrc, err := emitLayoutTest(pkg)
-		if err != nil {
-			return nil, fmt.Errorf("emit layout test (%s): %w", pkg.Target, err)
-		}
-		out = append(out, OutputFile{
-			Name:    fmt.Sprintf("%s_c0_%s_layout_test.go", prefix, tag),
-			Content: layoutSrc,
-		})
-	}
-	return out, nil
+	}, nil
 }
 
 // GenerateDir discovers targets in dir, parses each target, and writes all

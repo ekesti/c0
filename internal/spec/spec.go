@@ -12,7 +12,6 @@ type Package struct {
 	Callbacks   []CallbackSpec
 	LeafGetters []LeafGetterSpec
 	LeafNoops   []LeafNoopSpec
-	Layouts     []LayoutSpec
 }
 
 // ImportSpec records an import needed to spell Go types referenced in generated wrappers.
@@ -77,17 +76,10 @@ type LeafNoopSpec struct {
 	Name string // Type name (generates <Name>Addr() uintptr)
 }
 
-// LayoutSpec requests a generated compile/test-time layout verification check.
-type LayoutSpec struct {
-	GoType string
-	ABI    *abi.Type
-}
-
 // IsEmpty reports whether any c0 declarations were found.
 func (p *Package) IsEmpty() bool {
 	return len(p.Calls) == 0 &&
 		len(p.Callbacks) == 0 &&
 		len(p.LeafGetters) == 0 &&
-		len(p.LeafNoops) == 0 &&
-		len(p.Layouts) == 0
+		len(p.LeafNoops) == 0
 }

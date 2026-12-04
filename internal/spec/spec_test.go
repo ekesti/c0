@@ -8,7 +8,7 @@ import (
 	"github.com/ekesti/c0/internal/abi"
 )
 
-func TestParseDirectivesAndLayouts(t *testing.T) {
+func TestParseDirectives(t *testing.T) {
 	dir := t.TempDir()
 	src := `//go:build darwin
 
@@ -22,7 +22,6 @@ import (
 type id uintptr
 type sel uintptr
 
-//c0:layout
 type nsPoint struct {
 	_ structs.HostLayout
 	X float64
@@ -124,9 +123,6 @@ func myHandler(a int32, b float64) float64 { return float64(a) + b }
 	}
 	if len(pkg.Callbacks) != 1 || pkg.Callbacks[0].TargetFunc != "myHandler" {
 		t.Fatalf("Callbacks = %+v", pkg.Callbacks)
-	}
-	if len(pkg.Layouts) != 1 || pkg.Layouts[0].ABI.Size != 16 {
-		t.Fatalf("Layouts = %+v", pkg.Layouts)
 	}
 }
 
