@@ -148,8 +148,8 @@ func parseCallGroupOpts(target abi.Target, kind string, attrs map[string]string)
 		}
 	case "objc":
 		g.conv = abi.ConvObjC
-		if !target.IsDarwin() {
-			return g, fmt.Errorf("//c0:objc is only valid on darwin targets (got %s)", target)
+		if !target.IsApple() {
+			return g, fmt.Errorf("//c0:objc is only valid on darwin/ios targets (got %s)", target)
 		}
 		g.msgSendExpr = attrs["msgSend"]
 		g.msgSendStretExpr = attrs["msgSendStret"]
@@ -218,7 +218,7 @@ func buildCallSpec(
 		errnoFn = v
 	}
 	if captureErrno && !p.Target.IsWindows() && errnoFn == "" {
-		return CallSpec{}, fmt.Errorf("%s: errno on %s requires errno=<errnoLocationFnExpr> (e.g. dlsym __errno_location or __error)", name, p.Target)
+		return CallSpec{}, fmt.Errorf("%s: errno on %s requires errno=<errnoLocationFnExpr> (e.g. dlsym __errno_location, __error, or __errno)", name, p.Target)
 	}
 
 	goParams, err := extractParams(fset, ft.Params, sig.Params(), sizes, fileImports, neededImports)

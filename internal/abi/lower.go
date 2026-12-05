@@ -258,8 +258,8 @@ func validateSig(target Target, conv CallConv, params []*Type, res *Type) error 
 	if conv == ConvObjC && len(params) < 2 {
 		return fmt.Errorf("abi: ObjC method must have at least receiver and selector parameters")
 	}
-	if conv == ConvObjC && !target.IsDarwin() {
-		return fmt.Errorf("abi: ObjC calling convention is only valid on darwin, got %s", target)
+	if conv == ConvObjC && !target.IsApple() {
+		return fmt.Errorf("abi: ObjC calling convention is only valid on darwin/ios, got %s", target)
 	}
 	return nil
 }

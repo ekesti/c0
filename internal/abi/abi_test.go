@@ -339,3 +339,78 @@ func TestWin64AMD64Lowering(t *testing.T) {
 		t.Fatalf("8B struct return should return directly in AX: %+v", mixPlan.Result)
 	}
 }
+
+func TestMobileTargetLowering(t *testing.T) {
+	// Verify all mobile targets parse and validate.
+	parsed, err := ParseTargetList("android/amd64,android/arm64,ios/amd64,ios/arm64")
+	if err != nil {
+		t.Fatalf("ParseTargetList mobile: %v", err)
+	}
+	if len(parsed) != 4 {
+		t.Fatalf("ParseTargetList mobile len = %d, want 4", len(parsed))
+	}
+
+	// 1. iOS arm64 matches Darwin arm64 Apple DarwinPCS (ObjC + sub-word stack packing + HFA).
+	rect := nsRectType()
+	iosObjC, err := LowerCall(IOSARM64, ConvObjC, Signature{
+		Params: []*Type{UintptrType(), UintptrType(), rect},
+		Result: rect,
+	})
+	if err != nil {
+		t.Fatalf("LowerCall ios/arm64 ObjC NSRect: %v", err)
+	}
+	if iosObjC.Result.Mode != RetDirect || len(iosObjC.Result.Pieces) != 4 || iosObjC.Result.Pieces[3].Reg != RegF3 {
+		t.Fatalf("ios/arm64 NSRect return = %+v, want direct F0..F3", iosObjC.Result)
+	}
+
+	// Spilled sub-word scalars pack tightly on ios/arm64 (0, 4) vs 8-byte slots on android/arm64 (0, 8).
+	subWordParams := make([]*Type, 10)
+	for i := range 8 {
+		subWordParams[i] = Uint64Type()
+	}
+	subWordParams[8] = Int32Type()
+	subWordParams[9] = Int32Type()
+
+	iosPack, err := LowerCall(IOSARM64, ConvC, Signature{Params: subWordParams})
+	if err != nil {
+		t.Fatalf("ios/arm64 stack pack: %v", err)
+	}
+	androidPack, err := LowerCall(AndroidARM64, ConvC, Signature{Params: subWordParams})
+	if err != nil {
+		t.Fatalf("android/arm64 stack pack: %v", err)
+	}
+	if iosPack.Params[8].Pieces[0].StackOff != 0 || iosPack.Params[9].Pieces[0].StackOff != 4 {
+		t.Fatalf("ios/arm64 int32 stack offs = %d,%d, want 0,4",
+			iosPack.Params[8].Pieces[0].StackOff, iosPack.Params[9].Pieces[0].StackOff)
+	}
+	if androidPack.Params[8].Pieces[0].StackOff != 0 || androidPack.Params[9].Pieces[0].StackOff != 8 {
+		t.Fatalf("android/arm64 int32 stack offs = %d,%d, want 0,8",
+			androidPack.Params[8].Pieces[0].StackOff, androidPack.Params[9].Pieces[0].StackOff)
+	}
+
+	// 2. iOS amd64 simulator uses SysV AMD64 + ObjC indirect sret for >16B structs.
+	iosSim, err := LowerCall(IOSAMD64, ConvObjC, Signature{
+		Params: []*Type{UintptrType(), UintptrType(), rect},
+		Result: rect,
+	})
+	if err != nil {
+		t.Fatalf("LowerCall ios/amd64 ObjC NSRect: %v", err)
+	}
+	if iosSim.Result.Mode != RetIndirect || iosSim.Result.SRetReg != RegDI {
+		t.Fatalf("ios/amd64 NSRect return = %+v, want RetIndirect in DI", iosSim.Result)
+	}
+	if iosSim.Params[0].Pieces[0].Reg != RegSI || iosSim.Params[1].Pieces[0].Reg != RegDX {
+		t.Fatalf("ios/amd64 receiver/sel regs = %v/%v, want SI/DX",
+			iosSim.Params[0].Pieces[0].Reg, iosSim.Params[1].Pieces[0].Reg)
+	}
+
+	// 3. Android rejects ObjC calling convention on both architectures.
+	for _, tgt := range []Target{AndroidAMD64, AndroidARM64} {
+		if _, err := LowerCall(tgt, ConvObjC, Signature{
+			Params: []*Type{UintptrType(), UintptrType()},
+			Result: VoidType(),
+		}); err == nil {
+			t.Fatalf("expected ConvObjC to fail on %s", tgt)
+		}
+	}
+}

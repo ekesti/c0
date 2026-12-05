@@ -3,15 +3,15 @@
 [![CI](https://github.com/ekesti/c0/actions/workflows/ci.yml/badge.svg)](https://github.com/ekesti/c0/actions/workflows/ci.yml)
 [![Go Reference](https://pkg.go.dev/badge/github.com/ekesti/c0.svg)](https://pkg.go.dev/github.com/ekesti/c0)
 
-Compile-time ABI stub and callback generator for `CGO_ENABLED=0` Go.
+Compile-time ABI stub and callback generator for Go (`CGO_ENABLED=0` on desktop, plus `CGO_ENABLED=1` mobile builds on Android and iOS).
 
-`c0` reads `//c0:` directives on Go `var` and `type` declarations and generates target-specific Go wrappers and Plan 9 assembly (`.s`) for C, macOS Objective-C (`objc_msgSend` / `objc_msgSend_stret`), and Windows COM across `linux`, `darwin`, and `windows` (`amd64` and `arm64`).
+`c0` reads `//c0:` directives on Go `var` and `type` declarations and generates target-specific Go wrappers and Plan 9 assembly (`.s`) for C, Apple Objective-C (`objc_msgSend` / `objc_msgSend_stret` on macOS and iOS), and Windows COM across `linux`, `android`, `darwin`, `ios`, and `windows` (`amd64` and `arm64`).
 
 #### Why c0?
 
 Calling native libraries under `CGO_ENABLED=0` usually pairs with [`purego`](https://github.com/ebitengine/purego), which handles dynamic loading (`Dlopen`/`Dlsym`) and Unix `fakecgo` runtime setup (`runtime.cgocall` / `crosscall2`). On richer native APIs, however, runtime FFI runs into ABI limits: `purego.SyscallN` only passes integer registers, `purego.RegisterFunc` marshals via `reflect` at runtime, and cases like by-value structs, HFAs, `objc_msgSend_stret`, Windows COM `sret` in `RDX`, or float/struct callbacks still require hand-written assembly.
 
-`c0` complements `purego` rather than replacing it: you still load libraries and resolve symbol addresses with `purego` (or `syscall` on Windows), while `c0` lowers typed Go signatures at `go generate` time into minimal per-target stubs—handling full C/ObjC/COM ABIs and callbacks with no reflection or per-call allocations.
+`c0` complements `purego` rather than replacing it: you still load libraries and resolve symbol addresses with `purego` (or `syscall` on Windows, or static/NDK/Xcode linking on iOS and Android), while `c0` lowers typed Go signatures at `go generate` time into minimal per-target stubs, handling full C/ObjC/COM ABIs and callbacks with no reflection or per-call allocations. Under `CGO_ENABLED=1` on Unix (including Android and iOS), `c0/rt` automatically initializes `runtime/cgo` without requiring `purego`.
 
 #### Usage
 
@@ -26,7 +26,7 @@ Add `//go:generate c0` to a package (optional flags: `-targets os/arch,...`, `-p
 //c0:fn symOpen noreenter errno=symErrnoLoc
 var cOpen func(path *byte, flags int32) (int32, uintptr)
 
-// macOS Objective-C (auto-selects msgSendStret on darwin/amd64 when needed)
+// Apple Objective-C (auto-selects msgSendStret on darwin/amd64 and ios/amd64 when needed)
 //c0:objc msgSend=msgSendAddr msgSendStret=msgSendStretAddr noreenter
 var (
 	//c0:sel setViewport:

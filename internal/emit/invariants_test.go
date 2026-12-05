@@ -113,14 +113,22 @@ func uiaSetValueImpl(this uintptr, value float64) uintptr                { retur
 		t.Fatalf("cmd/c0 failed: %v\n%s", err, out)
 	}
 
-	// 1. Darwin/arm64 invariants: never touch R18 (platform register), exact 2-instruction leaf getters.
+	// 1. Apple (darwin/ios) arm64 & rt/rt_unix_arm64.s invariants: never touch R18
+	//    (Apple platform register & Android ShadowCallStack register), exact 2-instruction leaf getters.
 	darwinARM64Asm, err := os.ReadFile(filepath.Join(dir, "c0_gen_darwin_arm64.s"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	asmStr := string(darwinARM64Asm)
 	if regexp.MustCompile(`\bR18\b`).MatchString(asmStr) {
-		t.Fatalf("darwin/arm64 assembly must never touch platform register R18")
+		t.Fatalf("darwin/ios arm64 assembly must never touch platform register R18")
+	}
+	rtUnixARM64, err := os.ReadFile(filepath.Join(repoRoot, "rt", "rt_unix_arm64.s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if regexp.MustCompile(`\bR18\b`).MatchString(string(rtUnixARM64)) {
+		t.Fatalf("rt/rt_unix_arm64.s must never touch platform register R18 (reserved on darwin/ios/android)")
 	}
 	for _, want := range []string{"FMOVD 0(R0), F0", "FMOVD 8(R0), F0", "FMOVD 16(R0), F0"} {
 		if !strings.Contains(asmStr, want) {

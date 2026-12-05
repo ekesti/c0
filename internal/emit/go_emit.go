@@ -203,11 +203,6 @@ func emitGoBodyImpl(pkg *spec.Package, callPlans []*abi.CallPlan, armPkg *spec.P
 	if hasObjCSelInit {
 		imports["github.com/ebitengine/purego/objc"] = ""
 	}
-	if !pkg.Target.IsWindows() && (hasCalls || hasUnixCB) {
-		if _, ok := imports["github.com/ebitengine/purego"]; !ok {
-			imports["github.com/ebitengine/purego"] = "_"
-		}
-	}
 
 	var out bytes.Buffer
 	fmt.Fprintf(&out, "package %s\n\n", pkg.Name)
@@ -380,13 +375,13 @@ func resolveCallFnExpr(target abi.Target, c spec.CallSpec, plan *abi.CallPlan) (
 		return fmt.Sprintf("%d", c.COMSlot*8), nil
 	case c.ExplicitFn:
 		return c.GoParams[0].Name, nil
-	case c.Conv == abi.ConvObjC && target == abi.DarwinAMD64 && plan.Result.Mode == abi.RetIndirect:
+	case c.Conv == abi.ConvObjC && target.IsApple() && target.IsAMD64() && plan.Result.Mode == abi.RetIndirect:
 		if c.FnStretExpr == "" {
 			attr := "msgSendStret"
 			if c.ObjCSuper {
 				attr = "msgSendSuperStret"
 			}
-			return "", fmt.Errorf("objc method %s returns >16B struct (%s) on darwin/amd64: requires %s=<expr> on //c0:objc", c.Name, c.Result.GoType, attr)
+			return "", fmt.Errorf("objc method %s returns >16B struct (%s) on %s: requires %s=<expr> on //c0:objc", c.Name, c.Result.GoType, target, attr)
 		}
 		return fmt.Sprintf("uintptr(%s)", c.FnStretExpr), nil
 	default:

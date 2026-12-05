@@ -158,14 +158,24 @@ func matchesTarget(expr constraint.Expr, t abi.Target) bool {
 		switch tag {
 		case t.OS, t.Arch, "gc":
 			return true
+		case "linux":
+			return t.OS == "android"
+		case "darwin":
+			return t.OS == "ios"
 		case "unix":
-			return t.OS == "linux" || t.OS == "darwin"
+			return !t.IsWindows()
 		case "cgo":
 			return false
 		default:
 			return strings.HasPrefix(tag, "go1.")
 		}
 	})
+}
+
+func osMatchesTag(targetOS, tag string) bool {
+	return targetOS == tag ||
+		(tag == "linux" && targetOS == "android") ||
+		(tag == "darwin" && targetOS == "ios")
 }
 
 func matchesFilenameTarget(name string, t abi.Target) bool {
@@ -179,12 +189,12 @@ func matchesFilenameTarget(name string, t abi.Target) bool {
 			return false
 		}
 		if len(parts) >= 3 && knownOS[parts[len(parts)-2]] {
-			return parts[len(parts)-2] == t.OS
+			return osMatchesTag(t.OS, parts[len(parts)-2])
 		}
 		return true
 	}
 	if knownOS[last] {
-		return last == t.OS
+		return osMatchesTag(t.OS, last)
 	}
 	return true
 }

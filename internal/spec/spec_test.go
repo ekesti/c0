@@ -78,13 +78,26 @@ func myHandler(a int32, b float64) float64 { return float64(a) + b }
 	if err != nil {
 		t.Fatalf("DiscoverTargets: %v", err)
 	}
-	if len(targets) != 2 || targets[0] != abi.DarwinAMD64 || targets[1] != abi.DarwinARM64 {
-		t.Fatalf("DiscoverTargets = %v, want [darwin/amd64 darwin/arm64]", targets)
+	wantTargets := []abi.Target{abi.DarwinAMD64, abi.DarwinARM64, abi.IOSAMD64, abi.IOSARM64}
+	if len(targets) != len(wantTargets) {
+		t.Fatalf("DiscoverTargets = %v, want %v", targets, wantTargets)
+	}
+	for i, w := range wantTargets {
+		if targets[i] != w {
+			t.Fatalf("DiscoverTargets[%d] = %v, want %v (full: %v)", i, targets[i], w, targets)
+		}
 	}
 
 	pkg, err := ParsePackage(dir, abi.DarwinARM64)
 	if err != nil {
-		t.Fatalf("ParsePackage: %v", err)
+		t.Fatalf("ParsePackage darwin/arm64: %v", err)
+	}
+	iosPkg, err := ParsePackage(dir, abi.IOSARM64)
+	if err != nil {
+		t.Fatalf("ParsePackage ios/arm64: %v", err)
+	}
+	if len(iosPkg.Calls) != len(pkg.Calls) {
+		t.Fatalf("ios/arm64 len(Calls) = %d, want %d", len(iosPkg.Calls), len(pkg.Calls))
 	}
 	if pkg.Name != "sample" {
 		t.Fatalf("pkg.Name = %q, want sample", pkg.Name)
@@ -229,5 +242,93 @@ var (
 	}
 	if pkg.Calls[5].Name != "msgNextEvent" || pkg.Calls[5].NoReenter {
 		t.Fatalf("msgNextEvent should override to reenter: %+v", pkg.Calls[5])
+	}
+}
+
+func TestDiscoverMobileTargetsAndFilenameImplications(t *testing.T) {
+	cases := []struct {
+		name     string
+		fileName string
+		src      string
+		want     []abi.Target
+	}{
+		{
+			name:     "darwin excludes ios",
+			fileName: "macos.go",
+			src:      "//go:build darwin && !ios\n\npackage p\nvar fn uintptr\n//c0:fn fn\nvar f func()\n",
+			want:     []abi.Target{abi.DarwinAMD64, abi.DarwinARM64},
+		},
+		{
+			name:     "ios only",
+			fileName: "uikit.go",
+			src:      "//go:build ios\n\npackage p\nvar ms uintptr\n//c0:objc msgSend=ms\nvar f func(obj, sel uintptr)\n",
+			want:     []abi.Target{abi.IOSAMD64, abi.IOSARM64},
+		},
+		{
+			name:     "linux includes android",
+			fileName: "posix_linux.go",
+			src:      "package p\nvar fn uintptr\n//c0:fn fn\nvar f func()\n",
+			want:     []abi.Target{abi.LinuxAMD64, abi.LinuxARM64, abi.AndroidAMD64, abi.AndroidARM64},
+		},
+		{
+			name:     "linux excludes android",
+			fileName: "desktop.go",
+			src:      "//go:build linux && !android\n\npackage p\nvar fn uintptr\n//c0:fn fn\nvar f func()\n",
+			want:     []abi.Target{abi.LinuxAMD64, abi.LinuxARM64},
+		},
+		{
+			name:     "android filename only",
+			fileName: "ndk_android.go",
+			src:      "package p\nvar fn uintptr\n//c0:fn fn\nvar f func()\n",
+			want:     []abi.Target{abi.AndroidAMD64, abi.AndroidARM64},
+		},
+		{
+			name:     "darwin filename includes ios",
+			fileName: "metal_darwin.go",
+			src:      "package p\nvar ms uintptr\n//c0:objc msgSend=ms\nvar f func(obj, sel uintptr)\n",
+			want:     []abi.Target{abi.DarwinAMD64, abi.DarwinARM64, abi.IOSAMD64, abi.IOSARM64},
+		},
+		{
+			name:     "unix build tag",
+			fileName: "posix.go",
+			src:      "//go:build unix\n\npackage p\nvar fn uintptr\n//c0:fn fn\nvar f func()\n",
+			want: []abi.Target{
+				abi.LinuxAMD64, abi.LinuxARM64,
+				abi.AndroidAMD64, abi.AndroidARM64,
+				abi.DarwinAMD64, abi.DarwinARM64,
+				abi.IOSAMD64, abi.IOSARM64,
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, tc.fileName), []byte(tc.src), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			got, err := DiscoverTargets(dir)
+			if err != nil {
+				t.Fatalf("DiscoverTargets: %v", err)
+			}
+			if len(got) != len(tc.want) {
+				t.Fatalf("DiscoverTargets = %v, want %v", got, tc.want)
+			}
+			for i := range tc.want {
+				if got[i] != tc.want[i] {
+					t.Fatalf("DiscoverTargets = %v, want %v", got, tc.want)
+				}
+			}
+		})
+	}
+
+	// Android rejects //c0:objc.
+	dir := t.TempDir()
+	badSrc := "//go:build android\n\npackage bad\nvar ms uintptr\n//c0:objc msgSend=ms\nvar f func(obj, sel uintptr)\n"
+	if err := os.WriteFile(filepath.Join(dir, "bad.go"), []byte(badSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParsePackage(dir, abi.AndroidARM64); err == nil {
+		t.Fatalf("expected //c0:objc to fail on android/arm64")
 	}
 }

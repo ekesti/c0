@@ -40,12 +40,15 @@ jobs:
           CGO_ENABLED: "0"
         run: go vet ./...
 
-      - name: Cross-compile CLI
+      - name: Cross-compile CLI & runtime
         env:
           CGO_ENABLED: "0"
         run: |
           for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
             GOOS=${target%/*} GOARCH=${target#*/} go build ./cmd/c0
+          done
+          for target in linux/amd64 linux/arm64 android/amd64 android/arm64 darwin/amd64 darwin/arm64 ios/amd64 ios/arm64 windows/amd64 windows/arm64; do
+            GOOS=${target%/*} GOARCH=${target#*/} go build ./rt
           done
 
   test:

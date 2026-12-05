@@ -1,4 +1,4 @@
-//go:build (linux || darwin) && amd64
+//go:build unix && amd64
 
 #include "textflag.h"
 

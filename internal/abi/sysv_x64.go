@@ -1,6 +1,6 @@
 package abi
 
-// System V AMD64 ABI lowering (Linux/macOS amd64).
+// System V AMD64 ABI lowering (Linux/Android/macOS/iOS amd64).
 
 type sysvClass uint8
 

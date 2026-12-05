@@ -1,4 +1,4 @@
-//go:build linux || darwin || (windows && arm64)
+//go:build unix || (windows && arm64)
 
 package rt
 

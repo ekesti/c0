@@ -1,7 +1,8 @@
 package abi
 
-// AAPCS64 lowering (Linux, Darwin, and Windows arm64).
-// Handles Apple Darwin's sub-word stack-packing deviation explicitly.
+// AAPCS64 lowering (Linux, Android, Darwin, iOS, and Windows arm64).
+// Handles Apple DarwinPCS (darwin/arm64 and ios/arm64) sub-word stack-packing
+// and 16-byte register-alignment deviations explicitly.
 
 var (
 	arm64GPRegs = [...]Reg{RegA0, RegA1, RegA2, RegA3, RegA4, RegA5, RegA6, RegA7}
@@ -27,7 +28,7 @@ func lowerAAPCS64(target Target, params []*Type, res *Type) (locs []ParamLoc, re
 				}
 				fpIdx++
 			} else {
-				locs[i] = passAAPCS64OnStack(p, &stackOff, target.IsDarwin())
+				locs[i] = passAAPCS64OnStack(p, &stackOff, target.IsApple())
 			}
 			continue
 		}
@@ -42,7 +43,7 @@ func lowerAAPCS64(target Target, params []*Type, res *Type) (locs []ParamLoc, re
 				}
 				gpIdx++
 			} else {
-				locs[i] = passAAPCS64OnStack(p, &stackOff, target.IsDarwin())
+				locs[i] = passAAPCS64OnStack(p, &stackOff, target.IsApple())
 			}
 			continue
 		}
@@ -71,7 +72,7 @@ func lowerAAPCS64(target Target, params []*Type, res *Type) (locs []ParamLoc, re
 			} else {
 				// AAPCS64 C.3: exhaust remaining FP regs when an HFA spills to stack.
 				fpIdx = len(arm64FPRegs)
-				locs[i] = passAAPCS64OnStack(p, &stackOff, target.IsDarwin())
+				locs[i] = passAAPCS64OnStack(p, &stackOff, target.IsApple())
 			}
 			continue
 		}
@@ -98,7 +99,7 @@ func lowerAAPCS64(target Target, params []*Type, res *Type) (locs []ParamLoc, re
 
 		// 5. Non-HFA composite <= 16 bytes: pass in 1 or 2 GP registers.
 		nRegs := int((p.Size + 7) / 8)
-		if !target.IsDarwin() && p.Align == 16 && gpIdx%2 == 1 {
+		if !target.IsApple() && p.Align == 16 && gpIdx%2 == 1 {
 			// Standard AAPCS64 C.10 aligns 16B-aligned composites to an even register.
 			gpIdx++
 		}

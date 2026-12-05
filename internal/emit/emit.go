@@ -156,6 +156,13 @@ func GenerateTarget(pkg *spec.Package, opts Options) ([]OutputFile, error) {
 		}
 		out = append(out, OutputFile{Name: fmt.Sprintf("%s_%s.s", prefix, tag), Content: asmSrc})
 	}
+	if pkg.Target.NeedsFakeCgo() && (len(pkg.Calls) > 0 || len(pkg.Callbacks) > 0) {
+		fc, err := emitFakeCgoFile(prefix, pkg.Name, []string{pkg.Target.OS})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, fc)
+	}
 	return out, nil
 }
 
@@ -307,6 +314,13 @@ func GenerateDir(dir string, targets []abi.Target, opts Options) ([]string, erro
 	}
 
 	allFiles := append(goFiles, asmFiles...)
+	if fcOSes := collectFakeCgoOSes(parsed); len(fcOSes) > 0 {
+		fc, err := emitFakeCgoFile(prefix, parsed[0].pkg.Name, fcOSes)
+		if err != nil {
+			return nil, err
+		}
+		allFiles = append(allFiles, fc)
+	}
 	written := make([]string, 0, len(allFiles))
 	writtenNames := make(map[string]bool, len(allFiles))
 	for _, f := range allFiles {
@@ -385,28 +399,167 @@ func formatTargetList(targets []abi.Target) string {
 	return strings.Join(parts, ", ")
 }
 
-func formatBuildTag(targets []abi.Target) string {
-	oses, arches := uniqueOSArch(targets)
-	if len(targets) == len(oses)*len(arches) {
-		osExpr := oses[0]
-		if len(oses) > 1 {
-			osExpr = "(" + strings.Join(oses, " || ") + ")"
+func collectFakeCgoOSes(parsed []parsedTarget) []string {
+	var oses []string
+	seen := make(map[string]bool, 2)
+	for _, pt := range parsed {
+		if !pt.target.NeedsFakeCgo() {
+			continue
 		}
-		archExpr := arches[0]
-		if len(arches) > 1 {
-			archExpr = "(" + strings.Join(arches, " || ") + ")"
+		if len(pt.pkg.Calls) == 0 && len(pt.pkg.Callbacks) == 0 {
+			continue
 		}
-		return osExpr + " && " + archExpr
+		if !seen[pt.target.OS] {
+			seen[pt.target.OS] = true
+			oses = append(oses, pt.target.OS)
+		}
 	}
-	parts := make([]string, len(targets))
-	for i, t := range targets {
-		parts[i] = fmt.Sprintf("(%s && %s)", t.OS, t.Arch)
+	return oses
+}
+
+func emitFakeCgoFile(prefix, pkgName string, oses []string) (OutputFile, error) {
+	var b bytes.Buffer
+	fmt.Fprintf(&b, "%s for fakecgo. DO NOT EDIT.\n\n", generatedBannerPrefix)
+	fmt.Fprintf(&b, "//go:build !cgo && %s\n\n", formatOSTerms(oses))
+	fmt.Fprintf(&b, "package %s\n\nimport _ \"github.com/ebitengine/purego\"\n", pkgName)
+	formatted, err := format.Source(b.Bytes())
+	if err != nil {
+		return OutputFile{}, fmt.Errorf("gofmt generated fakecgo Go: %w", err)
+	}
+	return OutputFile{Name: prefix + "_fakecgo.go", Content: formatted}, nil
+}
+
+// formatOSTerms converts an ordered list of target OS names into a canonical Go
+// build-constraint expression, accounting for Go's OS tag implications
+// (android implies linux; ios implies darwin).
+func formatOSTerms(oses []string) string {
+	has := make(map[string]bool, len(oses))
+	for _, o := range oses {
+		has[o] = true
+	}
+	var terms []string
+	emitted := make(map[string]bool, len(oses))
+	for _, o := range oses {
+		if emitted[o] {
+			continue
+		}
+		switch o {
+		case "linux":
+			emitted["linux"] = true
+			if has["android"] {
+				emitted["android"] = true
+				terms = append(terms, "linux")
+			} else {
+				terms = append(terms, "linux && !android")
+			}
+		case "android":
+			emitted["android"] = true
+			if has["linux"] {
+				emitted["linux"] = true
+				terms = append(terms, "linux")
+			} else {
+				terms = append(terms, "android")
+			}
+		case "darwin":
+			emitted["darwin"] = true
+			if has["ios"] {
+				emitted["ios"] = true
+				terms = append(terms, "darwin")
+			} else {
+				terms = append(terms, "darwin && !ios")
+			}
+		case "ios":
+			emitted["ios"] = true
+			if has["darwin"] {
+				emitted["darwin"] = true
+				terms = append(terms, "darwin")
+			} else {
+				terms = append(terms, "ios")
+			}
+		default:
+			emitted[o] = true
+			terms = append(terms, o)
+		}
+	}
+	if len(terms) == 1 {
+		return terms[0]
+	}
+	for i, term := range terms {
+		if strings.Contains(term, "&&") {
+			terms[i] = "(" + term + ")"
+		}
+	}
+	return "(" + strings.Join(terms, " || ") + ")"
+}
+
+func formatBuildTag(targets []abi.Target) string {
+	var arches []string
+	osesByArch := make(map[string][]string, 2)
+	for _, t := range targets {
+		if _, ok := osesByArch[t.Arch]; !ok {
+			arches = append(arches, t.Arch)
+		}
+		osesByArch[t.Arch] = append(osesByArch[t.Arch], t.OS)
+	}
+
+	type archGroup struct {
+		osExpr string
+		arches []string
+	}
+	var groups []archGroup
+	for _, a := range arches {
+		expr := formatOSTerms(osesByArch[a])
+		matched := false
+		for i := range groups {
+			if groups[i].osExpr == expr {
+				groups[i].arches = append(groups[i].arches, a)
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			groups = append(groups, archGroup{osExpr: expr, arches: []string{a}})
+		}
+	}
+
+	parts := make([]string, len(groups))
+	for i, g := range groups {
+		archExpr := g.arches[0]
+		if len(g.arches) > 1 {
+			archExpr = "(" + strings.Join(g.arches, " || ") + ")"
+		}
+		parts[i] = g.osExpr + " && " + archExpr
+	}
+	if len(parts) == 1 {
+		return parts[0]
+	}
+	for i, p := range parts {
+		parts[i] = "(" + p + ")"
 	}
 	return strings.Join(parts, " || ")
 }
 
+func canonicalFilenameOSes(oses []string) []string {
+	has := make(map[string]bool, len(oses))
+	for _, o := range oses {
+		has[o] = true
+	}
+	out := make([]string, 0, len(oses))
+	for _, o := range oses {
+		if o == "android" && has["linux"] {
+			continue
+		}
+		if o == "ios" && has["darwin"] {
+			continue
+		}
+		out = append(out, o)
+	}
+	return out
+}
+
 func mergedFileName(prefix, ext string, targets []abi.Target, used map[string]bool) string {
 	oses, arches := uniqueOSArch(targets)
+	oses = canonicalFilenameOSes(oses)
 	var suffix string
 	switch {
 	case len(oses) == 1 && len(arches) == 1:
@@ -431,7 +584,7 @@ func mergedFileName(prefix, ext string, targets []abi.Target, used map[string]bo
 }
 
 func uniqueOSArch(targets []abi.Target) (oses, arches []string) {
-	seenOS := make(map[string]bool, 3)
+	seenOS := make(map[string]bool, 5)
 	seenArch := make(map[string]bool, 2)
 	for _, t := range targets {
 		if !seenOS[t.OS] {
