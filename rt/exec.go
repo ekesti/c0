@@ -36,8 +36,10 @@ type Frame struct {
 // must remain at stable addresses if C calls back into Go and grows the stack.
 type HeapFrame struct {
 	Frame
-	Buf  [256]byte
-	Pins [8]unsafe.Pointer
+	Buf       [256]byte
+	LargeBuf  []byte
+	Pins      [8]unsafe.Pointer
+	ExtraPins []unsafe.Pointer
 }
 
 var (

@@ -338,6 +338,32 @@ func TestWin64AMD64Lowering(t *testing.T) {
 	if mixPlan.Result.Mode != RetDirect || mixPlan.Result.Pieces[0].Reg != RegAX {
 		t.Fatalf("8B struct return should return directly in AX: %+v", mixPlan.Result)
 	}
+
+	// 4. MSVC COM methods returning ANY aggregate (including 8B D2D1_SIZE_F) pass hidden sret
+	//    in RDX on windows/amd64 and X1 (R1) on windows/arm64, after `this` in RCX / R0.
+	com8Amd, err := LowerCall(WindowsAMD64, ConvCOM, Signature{
+		Params: []*Type{UintptrType(), Int32Type()},
+		Result: sizeF,
+	})
+	if err != nil {
+		t.Fatalf("win64 COM 8B struct return: %v", err)
+	}
+	if com8Amd.Result.Mode != RetIndirect || com8Amd.Result.SRetReg != RegDX ||
+		com8Amd.Params[0].Pieces[0].Reg != RegCX || com8Amd.Params[1].Pieces[0].Reg != RegR8 {
+		t.Fatalf("win64 COM 8B struct mismatch: ret=%+v params=%+v", com8Amd.Result, com8Amd.Params)
+	}
+
+	com8Arm, err := LowerCall(WindowsARM64, ConvCOM, Signature{
+		Params: []*Type{UintptrType(), Int32Type()},
+		Result: sizeF,
+	})
+	if err != nil {
+		t.Fatalf("winarm64 COM 8B struct return: %v", err)
+	}
+	if com8Arm.Result.Mode != RetIndirect || com8Arm.Result.SRetReg != RegA1 ||
+		com8Arm.Params[0].Pieces[0].Reg != RegA0 || com8Arm.Params[1].Pieces[0].Reg != RegA2 {
+		t.Fatalf("winarm64 COM 8B struct mismatch: ret=%+v params=%+v", com8Arm.Result, com8Arm.Params)
+	}
 }
 
 func TestMobileTargetLowering(t *testing.T) {

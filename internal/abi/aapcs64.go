@@ -9,8 +9,8 @@ var (
 	arm64FPRegs = [...]Reg{RegF0, RegF1, RegF2, RegF3, RegF4, RegF5, RegF6, RegF7}
 )
 
-func lowerAAPCS64(target Target, params []*Type, res *Type) (locs []ParamLoc, ret RetLoc, stackBytes int64) {
-	ret = classifyAAPCS64Return(res)
+func lowerAAPCS64(target Target, conv CallConv, params []*Type, res *Type) (locs []ParamLoc, ret RetLoc, stackBytes int64) {
+	ret = classifyAAPCS64Return(target, conv, res)
 
 	gpIdx := 0
 	fpIdx := 0
@@ -18,6 +18,11 @@ func lowerAAPCS64(target Target, params []*Type, res *Type) (locs []ParamLoc, re
 	locs = make([]ParamLoc, len(params))
 
 	for i, p := range params {
+		// On Windows ARM64, MSVC COM/C++ member functions returning an aggregate
+		// keep `this` in X0 (R0) and pass hidden `sret` in X1 (R1).
+		if ret.Mode == RetIndirect && ret.SRetReg == RegA1 && i == 1 {
+			gpIdx++
+		}
 		// 1. Scalar floating-point
 		if p.IsFloat() {
 			if fpIdx < len(arm64FPRegs) {
@@ -129,7 +134,7 @@ func lowerAAPCS64(target Target, params []*Type, res *Type) (locs []ParamLoc, re
 	return locs, ret, alignUp(stackOff, 8)
 }
 
-func classifyAAPCS64Return(res *Type) RetLoc {
+func classifyAAPCS64Return(target Target, conv CallConv, res *Type) RetLoc {
 	if res.IsVoid() {
 		return RetLoc{Type: res, Mode: RetVoid}
 	}
@@ -145,6 +150,15 @@ func classifyAAPCS64Return(res *Type) RetLoc {
 			Type:   res,
 			Mode:   RetDirect,
 			Pieces: []Piece{{Offset: 0, Size: res.Size, Reg: RegA0}},
+		}
+	}
+	// Microsoft ARM64 ABI: C++/COM instance methods returning any UDT/aggregate
+	// pass a hidden sret pointer in X1 (after `this` in X0) and return it in X0.
+	if target.IsWindows() && conv == ConvCOM {
+		return RetLoc{
+			Type:    res,
+			Mode:    RetIndirect,
+			SRetReg: RegA1,
 		}
 	}
 	if elemKind, count, ok := res.HFA(); ok {

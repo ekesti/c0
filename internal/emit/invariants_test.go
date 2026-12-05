@@ -150,7 +150,7 @@ func uiaSetValueImpl(this uintptr, value float64) uintptr                { retur
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(winGo), "GP: [8]uintptr{self, uintptr(unsafe.Pointer(&ret))}") {
+	if !strings.Contains(string(winGo), "GP: [8]uintptr{self, uintptr(unsafe.Pointer(&_c0_ret))}") {
 		t.Fatalf("windows/amd64 COM getMetrics should pass sret in GP[1] (DX):\n%s", winGo)
 	}
 

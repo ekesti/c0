@@ -1,7 +1,7 @@
 package abi
 
 // Microsoft x64 (Win64 AMD64) ABI lowering, including the MSVC COM rule where
-// methods returning non-register structs keep `this` in RCX and place `sret` in RDX.
+// member functions returning any aggregate keep `this` in RCX and place `sret` in RDX.
 
 var (
 	win64GPRegs = [...]Reg{RegCX, RegDX, RegR8, RegR9}
@@ -75,7 +75,7 @@ func classifyWin64Return(conv CallConv, res *Type) RetLoc {
 			Pieces: []Piece{{Offset: 0, Size: res.Size, Reg: RegAX}},
 		}
 	}
-	if isWin64RegStructSize(res.Size) {
+	if conv != ConvCOM && isWin64RegStructSize(res.Size) {
 		return RetLoc{
 			Type:   res,
 			Mode:   RetDirect,

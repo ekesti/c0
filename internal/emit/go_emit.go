@@ -25,6 +25,7 @@ func sameGoDecls(a, b *spec.Package) bool {
 		ca, cb := a.Calls[i], b.Calls[i]
 		if ca.Name != cb.Name || ca.AssignVar != cb.AssignVar || ca.Conv != cb.Conv ||
 			ca.CaptureErrno != cb.CaptureErrno || ca.ObjCSel != cb.ObjCSel || ca.ObjCSelVar != cb.ObjCSelVar ||
+			ca.FnStretMissing != cb.FnStretMissing ||
 			ca.Result.GoType != cb.Result.GoType || len(ca.GoParams) != len(cb.GoParams) {
 			return false
 		}
@@ -183,6 +184,8 @@ func emitGoBodyImpl(pkg *spec.Package, callPlans []*abi.CallPlan, armPkg *spec.P
 
 	if hasCalls {
 		imports["github.com/ekesti/c0/rt"] = "c0rt"
+	} else if hasUnixCB {
+		imports["github.com/ekesti/c0/rt"] = "_"
 	}
 	if hasUnixCB || hasWinGeneralCB {
 		imports["structs"] = ""
@@ -374,6 +377,9 @@ func resolveCallFnExpr(target abi.Target, c spec.CallSpec, plan *abi.CallPlan) (
 	case c.Conv == abi.ConvCOM:
 		return fmt.Sprintf("%d", c.COMSlot*8), nil
 	case c.ExplicitFn:
+		if c.GoParams[0].GoType != "uintptr" {
+			return fmt.Sprintf("uintptr(%s)", c.GoParams[0].Name), nil
+		}
 		return c.GoParams[0].Name, nil
 	case c.Conv == abi.ConvObjC && target.IsApple() && target.IsAMD64() && plan.Result.Mode == abi.RetIndirect:
 		if c.FnStretExpr == "" {
@@ -443,7 +449,7 @@ func buildRegBankStmts(c spec.CallSpec, rk regBankKind, fnVal string, argExprs [
 		if len(keepAlives) > 0 {
 			needs.runtime = true
 			if !c.Result.ABI.IsVoid() {
-				stmts = append(stmts, "r := "+callExpr)
+				stmts = append(stmts, "_c0_r := "+callExpr)
 			} else {
 				stmts = append(stmts, callExpr)
 			}
@@ -451,7 +457,7 @@ func buildRegBankStmts(c spec.CallSpec, rk regBankKind, fnVal string, argExprs [
 				stmts = append(stmts, fmt.Sprintf("runtime.KeepAlive(%s)", ka))
 			}
 			if !c.Result.ABI.IsVoid() {
-				stmts = append(stmts, "return "+scalarRetExpr("r", c.Result, needs))
+				stmts = append(stmts, "return "+scalarRetExpr("_c0_r", c.Result, needs))
 			}
 		} else if !c.Result.ABI.IsVoid() {
 			stmts = append(stmts, "return "+scalarRetExpr(callExpr, c.Result, needs))
@@ -487,17 +493,17 @@ func buildRegBankStmts(c spec.CallSpec, rk regBankKind, fnVal string, argExprs [
 				stmts = append(stmts, fmt.Sprintf("runtime.KeepAlive(%s)", ka))
 			}
 		case c.Result.ABI.IsFloat():
-			stmts = append(stmts, "_, fr := "+callExpr)
+			stmts = append(stmts, "_, _c0_fr := "+callExpr)
 			for _, ka := range keepAlives {
 				stmts = append(stmts, fmt.Sprintf("runtime.KeepAlive(%s)", ka))
 			}
-			stmts = append(stmts, "return "+scalarRetExpr("fr", c.Result, needs))
+			stmts = append(stmts, "return "+scalarRetExpr("_c0_fr", c.Result, needs))
 		default:
-			stmts = append(stmts, "gr, _ := "+callExpr)
+			stmts = append(stmts, "_c0_gr, _ := "+callExpr)
 			for _, ka := range keepAlives {
 				stmts = append(stmts, fmt.Sprintf("runtime.KeepAlive(%s)", ka))
 			}
-			stmts = append(stmts, "return "+scalarRetExpr("gr", c.Result, needs))
+			stmts = append(stmts, "return "+scalarRetExpr("_c0_gr", c.Result, needs))
 		}
 	}
 	return stmts
@@ -538,22 +544,22 @@ func emitExecStmts(b *bytes.Buffer, target abi.Target, c spec.CallSpec, plan *ab
 		bufOff += alignUp64(plan.Result.Type.Size, 8)
 	}
 
-	fVar := "f"
+	fVar := "_c0_f"
 	if !c.NoReenter {
-		fVar = "hf"
-		fmt.Fprintf(b, "%shf := c0rt.Acquire()\n", ind)
+		fVar = "_c0_hf"
+		fmt.Fprintf(b, "%s_c0_hf := c0rt.Acquire()\n", ind)
 	}
 	if plan.Result.Mode == abi.RetIndirect && c.NoReenter {
-		fmt.Fprintf(b, "%svar ret %s\n", ind, c.Result.GoType)
+		fmt.Fprintf(b, "%svar _c0_ret %s\n", ind, c.Result.GoType)
 	}
 	if bufOff > 0 {
 		needs.unsafe = true
 		if c.NoReenter {
-			fmt.Fprintf(b, "%svar buf [%d]byte; bp := unsafe.Pointer(&buf[0])\n", ind, bufOff)
+			fmt.Fprintf(b, "%svar _c0_buf [%d]byte; _c0_bp := unsafe.Pointer(&_c0_buf[0])\n", ind, bufOff)
 		} else if bufOff <= 256 {
-			fmt.Fprintf(b, "%sbp := unsafe.Pointer(&hf.Buf[0])\n", ind)
+			fmt.Fprintf(b, "%s_c0_bp := unsafe.Pointer(&_c0_hf.Buf[0])\n", ind)
 		} else {
-			fmt.Fprintf(b, "%sbuf := make([]byte, %d); bp := unsafe.Pointer(&buf[0]); hf.Pins[7] = bp\n", ind, bufOff)
+			fmt.Fprintf(b, "%s_c0_hf.LargeBuf = make([]byte, %d); _c0_bp := unsafe.Pointer(&_c0_hf.LargeBuf[0])\n", ind, bufOff)
 		}
 	}
 
@@ -563,11 +569,11 @@ func emitExecStmts(b *bytes.Buffer, target abi.Target, c spec.CallSpec, plan *ab
 	var sretField string
 	if plan.Result.Mode == abi.RetIndirect {
 		needs.unsafe = true
-		sretPtr := "unsafe.Pointer(&ret)"
+		sretPtr := "unsafe.Pointer(&_c0_ret)"
 		if !c.NoReenter {
 			sretPtr = bufPtrExpr(sretBufOff)
 		}
-		if target.IsARM64() {
+		if plan.Result.SRetReg == abi.RegA8 {
 			sretField = sretPtr
 		} else {
 			gpVals[gpRegIdx(target, plan.Result.SRetReg)] = fmt.Sprintf("uintptr(%s)", sretPtr)
@@ -582,6 +588,15 @@ func emitExecStmts(b *bytes.Buffer, target abi.Target, c spec.CallSpec, plan *ab
 	}
 	var keepAlives []string
 	pinIdx := 0
+	emitPin := func(ptrExpr string) {
+		needs.unsafe = true
+		if pinIdx < 8 {
+			fmt.Fprintf(b, "%s_c0_hf.Pins[%d] = %s\n", ind, pinIdx, ptrExpr)
+		} else {
+			fmt.Fprintf(b, "%s_c0_hf.ExtraPins = append(_c0_hf.ExtraPins, %s)\n", ind, ptrExpr)
+		}
+		pinIdx++
+	}
 	for i, pl := range plan.Params {
 		p := c.Params[i]
 		arg := argExprs[i]
@@ -590,24 +605,30 @@ func emitExecStmts(b *bytes.Buffer, target abi.Target, c spec.CallSpec, plan *ab
 			if c.NoReenter {
 				keepAlives = append(keepAlives, arg)
 			} else {
-				needs.unsafe = true
 				ptrExpr := arg
 				if p.GoType != "unsafe.Pointer" {
 					ptrExpr = fmt.Sprintf("unsafe.Pointer(%s)", arg)
 				}
-				fmt.Fprintf(b, "%shf.Pins[%d] = %s\n", ind, pinIdx, ptrExpr)
-				pinIdx++
+				emitPin(ptrExpr)
+			}
+		} else if !p.ABI.IsScalar() && p.ABI.ContainsPointer() {
+			if c.NoReenter {
+				keepAlives = append(keepAlives, arg)
+			} else {
+				// Pinning &arg into the heap-resident HeapFrame forces arg (and any
+				// Go pointers embedded inside it) to escape and stay live across callbacks.
+				emitPin(fmt.Sprintf("unsafe.Pointer(&%s)", arg))
 			}
 		}
 
 		if pl.Mode == abi.PassIndirect {
 			needs.unsafe = true
-			fmt.Fprintf(b, "%sc0rt.Copy(bp, %d, unsafe.Pointer(&%s), 0, %d)\n", ind, indirectOffs[i], arg, pl.CopySize)
+			fmt.Fprintf(b, "%sc0rt.Copy(_c0_bp, %d, unsafe.Pointer(&%s), 0, %d)\n", ind, indirectOffs[i], arg, pl.CopySize)
 			ptrExpr := fmt.Sprintf("uintptr(%s)", bufPtrExpr(indirectOffs[i]))
 			if !pl.PtrDest.OnStack {
 				gpVals[gpRegIdx(target, pl.PtrDest.Reg)] = ptrExpr
 			} else {
-				fmt.Fprintf(b, "%sc0rt.WriteU64(bp, %d, 8, uint64(%s))\n", ind, stkOff(pl.PtrDest.StackOff), ptrExpr)
+				fmt.Fprintf(b, "%sc0rt.WriteU64(_c0_bp, %d, 8, uint64(%s))\n", ind, stkOff(pl.PtrDest.StackOff), ptrExpr)
 			}
 			continue
 		}
@@ -625,17 +646,17 @@ func emitExecStmts(b *bytes.Buffer, target abi.Target, c spec.CallSpec, plan *ab
 				off := stkOff(pc.StackOff)
 				switch {
 				case pl.Type.IsFloat():
-					fmt.Fprintf(b, "%sc0rt.WriteU64(bp, %d, %d, %s)\n", ind, off, pc.Size, floatToUint64Expr(arg, p, needs))
+					fmt.Fprintf(b, "%sc0rt.WriteU64(_c0_bp, %d, %d, %s)\n", ind, off, pc.Size, floatToUint64Expr(arg, p, needs))
 				case target.IsAMD64() && pl.Type.IsInteger() && pc.Size < 4:
 					if pl.Type.IsSignedSubWord() {
-						fmt.Fprintf(b, "%sc0rt.WriteU64(bp, %d, 4, uint64(uint32(int32(%s))))\n", ind, off, arg)
+						fmt.Fprintf(b, "%sc0rt.WriteU64(_c0_bp, %d, 4, uint64(uint32(int32(%s))))\n", ind, off, arg)
 					} else {
 						v, _ := scalarToUintptrExpr(arg, p, needs)
-						fmt.Fprintf(b, "%sc0rt.WriteU64(bp, %d, 4, uint64(%s))\n", ind, off, v)
+						fmt.Fprintf(b, "%sc0rt.WriteU64(_c0_bp, %d, 4, uint64(%s))\n", ind, off, v)
 					}
 				default:
 					v, _ := scalarToUintptrExpr(arg, p, needs)
-					fmt.Fprintf(b, "%sc0rt.WriteU64(bp, %d, %d, uint64(%s))\n", ind, off, pc.Size, v)
+					fmt.Fprintf(b, "%sc0rt.WriteU64(_c0_bp, %d, %d, uint64(%s))\n", ind, off, pc.Size, v)
 				}
 			}
 			continue
@@ -643,12 +664,12 @@ func emitExecStmts(b *bytes.Buffer, target abi.Target, c spec.CallSpec, plan *ab
 
 		needs.unsafe = true
 		if isContiguousStackStruct(pl) {
-			fmt.Fprintf(b, "%sc0rt.Copy(bp, %d, unsafe.Pointer(&%s), 0, %d)\n", ind, stkOff(pl.Pieces[0].StackOff), arg, pl.Type.Size)
+			fmt.Fprintf(b, "%sc0rt.Copy(_c0_bp, %d, unsafe.Pointer(&%s), 0, %d)\n", ind, stkOff(pl.Pieces[0].StackOff), arg, pl.Type.Size)
 			continue
 		}
 		for _, pc := range pl.Pieces {
 			if pc.OnStack {
-				fmt.Fprintf(b, "%sc0rt.Copy(bp, %d, unsafe.Pointer(&%s), %d, %d)\n", ind, stkOff(pc.StackOff), arg, pc.Offset, pc.Size)
+				fmt.Fprintf(b, "%sc0rt.Copy(_c0_bp, %d, unsafe.Pointer(&%s), %d, %d)\n", ind, stkOff(pc.StackOff), arg, pc.Offset, pc.Size)
 			} else if pc.Reg.IsFP() {
 				fpVals[fpRegIdx(pc.Reg)] = fmt.Sprintf("c0rt.ReadU64(unsafe.Pointer(&%s), %d, %d)", arg, pc.Offset, pc.Size)
 			} else {
@@ -682,21 +703,21 @@ func emitExecStmts(b *bytes.Buffer, target abi.Target, c spec.CallSpec, plan *ab
 		fields = append(fields, "SRet: "+sretField)
 	}
 	if stackBytes > 0 {
-		fields = append(fields, "Stack: bp", fmt.Sprintf("StackSz: %d", stackBytes))
+		fields = append(fields, "Stack: _c0_bp", fmt.Sprintf("StackSz: %d", stackBytes))
 	}
 	if c.CaptureErrno && c.ErrnoFnExpr != "" {
 		fields = append(fields, fmt.Sprintf("Errno: uintptr(%s)", c.ErrnoFnExpr))
 	}
 	if c.NoReenter {
-		fmt.Fprintf(b, "%sf := c0rt.Frame{%s}\n", ind, strings.Join(fields, ", "))
+		fmt.Fprintf(b, "%s_c0_f := c0rt.Frame{%s}\n", ind, strings.Join(fields, ", "))
 	} else {
-		fmt.Fprintf(b, "%shf.Frame = c0rt.Frame{%s}\n", ind, strings.Join(fields, ", "))
+		fmt.Fprintf(b, "%s_c0_hf.Frame = c0rt.Frame{%s}\n", ind, strings.Join(fields, ", "))
 	}
 	fmt.Fprintf(b, "%s%s.Exec()\n", ind, fVar)
 
 	if c.NoReenter {
 		if hasIndirect && stackBytes == 0 {
-			keepAlives = append(keepAlives, "&buf")
+			keepAlives = append(keepAlives, "&_c0_buf")
 		}
 		if len(keepAlives) > 0 {
 			needs.runtime = true
@@ -710,10 +731,10 @@ func emitExecStmts(b *bytes.Buffer, target abi.Target, c spec.CallSpec, plan *ab
 	switch plan.Result.Mode {
 	case abi.RetIndirect:
 		if c.NoReenter {
-			retExpr = "ret"
+			retExpr = "_c0_ret"
 		} else {
-			fmt.Fprintf(b, "%sret := *(*%s)(%s)\n", ind, c.Result.GoType, bufPtrExpr(sretBufOff))
-			retExpr = "ret"
+			fmt.Fprintf(b, "%s_c0_ret := *(*%s)(%s)\n", ind, c.Result.GoType, bufPtrExpr(sretBufOff))
+			retExpr = "_c0_ret"
 		}
 	case abi.RetDirect:
 		if plan.Result.Type.IsScalar() {
@@ -730,8 +751,8 @@ func emitExecStmts(b *bytes.Buffer, target abi.Target, c spec.CallSpec, plan *ab
 				retExpr = scalarRetExpr(fVar+".GR[0]", c.Result, needs)
 			}
 			if !c.NoReenter {
-				fmt.Fprintf(b, "%sret := %s\n", ind, retExpr)
-				retExpr = "ret"
+				fmt.Fprintf(b, "%s_c0_ret := %s\n", ind, retExpr)
+				retExpr = "_c0_ret"
 			}
 		} else if regBank := contiguousRetBank(plan.Result); regBank != "" {
 			needs.unsafe = true
@@ -739,30 +760,30 @@ func emitExecStmts(b *bytes.Buffer, target abi.Target, c spec.CallSpec, plan *ab
 			if c.NoReenter {
 				retExpr = expr
 			} else {
-				fmt.Fprintf(b, "%sret := %s\n", ind, expr)
-				retExpr = "ret"
+				fmt.Fprintf(b, "%s_c0_ret := %s\n", ind, expr)
+				retExpr = "_c0_ret"
 			}
 		} else {
 			needs.unsafe = true
-			fmt.Fprintf(b, "%svar ret %s\n", ind, c.Result.GoType)
+			fmt.Fprintf(b, "%svar _c0_ret %s\n", ind, c.Result.GoType)
 			for _, pc := range plan.Result.Pieces {
 				if pc.Reg.IsFP() {
-					fmt.Fprintf(b, "%sc0rt.WriteU64(unsafe.Pointer(&ret), %d, %d, %s.FR[%d])\n", ind, pc.Offset, pc.Size, fVar, fpRetIdx(pc.Reg))
+					fmt.Fprintf(b, "%sc0rt.WriteU64(unsafe.Pointer(&_c0_ret), %d, %d, %s.FR[%d])\n", ind, pc.Offset, pc.Size, fVar, fpRetIdx(pc.Reg))
 				} else {
-					fmt.Fprintf(b, "%sc0rt.WriteU64(unsafe.Pointer(&ret), %d, %d, uint64(%s.GR[%d]))\n", ind, pc.Offset, pc.Size, fVar, gpRetIdx(pc.Reg))
+					fmt.Fprintf(b, "%sc0rt.WriteU64(unsafe.Pointer(&_c0_ret), %d, %d, uint64(%s.GR[%d]))\n", ind, pc.Offset, pc.Size, fVar, gpRetIdx(pc.Reg))
 				}
 			}
-			retExpr = "ret"
+			retExpr = "_c0_ret"
 		}
 	}
 
 	errnoExpr := fVar + ".Errno"
 	if !c.NoReenter {
 		if c.CaptureErrno {
-			fmt.Fprintf(b, "%serrno := hf.Errno\n", ind)
-			errnoExpr = "errno"
+			fmt.Fprintf(b, "%s_c0_errno := _c0_hf.Errno\n", ind)
+			errnoExpr = "_c0_errno"
 		}
-		fmt.Fprintf(b, "%sc0rt.Release(hf)\n", ind)
+		fmt.Fprintf(b, "%sc0rt.Release(_c0_hf)\n", ind)
 	}
 
 	switch {
@@ -836,9 +857,9 @@ func contiguousRetBank(res abi.RetLoc) string {
 
 func bufPtrExpr(off int64) string {
 	if off == 0 {
-		return "bp"
+		return "_c0_bp"
 	}
-	return fmt.Sprintf("unsafe.Add(bp, %d)", off)
+	return fmt.Sprintf("unsafe.Add(_c0_bp, %d)", off)
 }
 
 func isContiguousStackStruct(pl abi.ParamLoc) bool {
@@ -978,9 +999,9 @@ func scalarRetExpr(expr string, r spec.Result, needs *emitNeeds) string {
 	switch r.ABI.Kind {
 	case abi.Bool:
 		if r.GoType == "bool" {
-			return expr + " != 0"
+			return fmt.Sprintf("uint8(%s) != 0", expr)
 		}
-		return fmt.Sprintf("%s(%s != 0)", r.GoType, expr)
+		return fmt.Sprintf("%s(uint8(%s) != 0)", r.GoType, expr)
 	case abi.Float32:
 		needs.math = true
 		v := fmt.Sprintf("math.Float32frombits(uint32(%s))", expr)
@@ -1088,7 +1109,7 @@ func emitWinSyscallCallbackGo(b *bytes.Buffer, cb spec.CallbackSpec) {
 func uintptrToGoExpr(arg string, p spec.Param) string {
 	switch p.ABI.Kind {
 	case abi.Bool:
-		return fmt.Sprintf("%s(%s != 0)", p.GoType, arg)
+		return fmt.Sprintf("%s(uint8(%s) != 0)", p.GoType, arg)
 	case abi.Float32:
 		return fmt.Sprintf("%s(math.Float32frombits(uint32(%s)))", p.GoType, arg)
 	case abi.Float64:

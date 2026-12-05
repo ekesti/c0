@@ -477,3 +477,169 @@ func TestFormatBuildTagMatchesExactTargets(t *testing.T) {
 		}
 	}
 }
+
+func TestCodegenRegressions(t *testing.T) {
+	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeMod := func(dir string) {
+		mod := "module example.com/c0reg\n\ngo 1.27.3\n\nrequire (\n\tgithub.com/ebitengine/purego v0.11.1\n\tgithub.com/ekesti/c0 v0.0.0\n)\n\nreplace github.com/ekesti/c0 => " + filepath.ToSlash(repoRoot) + "\n"
+		const sum = "github.com/ebitengine/purego v0.11.1 h1:2zpWRSQNVKN4eKsKO9eM1ILDgWfYMY9GwqRmK6XeQ/0=\ngithub.com/ebitengine/purego v0.11.1/go.mod h1:DCHPP08djqhNSoTfImcnHYQRZmd0qhakvrozqaEYhGQ=\n"
+		if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(mod), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "go.sum"), []byte(sum), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 1. Amd64-only msgSendStret var must not break ios/arm64 build.
+	t.Run("Amd64OnlyStretSplitsIOSArch", func(t *testing.T) {
+		dir := t.TempDir()
+		writeMod(dir)
+		common := `//go:build ios
+
+package iosstret
+
+import "structs"
+
+type Rect struct { _ structs.HostLayout; X, Y, W, H float64 }
+
+var msgSend uintptr
+var selFrame uintptr
+
+//c0:objc msgSend=msgSend msgSendStret=msgSendStret noreenter
+type api interface {
+	//c0:sel selVar=selFrame
+	frame(obj uintptr) Rect
+}
+`
+		amdOnly := `//go:build ios && amd64
+
+package iosstret
+
+var msgSendStret uintptr
+`
+		if err := os.WriteFile(filepath.Join(dir, "api.go"), []byte(common), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "stret_amd64.go"), []byte(amdOnly), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := GenerateDir(dir, nil, Options{}); err != nil {
+			t.Fatalf("GenerateDir: %v", err)
+		}
+		for _, tgt := range []abi.Target{abi.IOSAMD64, abi.IOSARM64} {
+			cmd := exec.Command("go", "build", ".")
+			cmd.Dir = dir
+			cmd.Env = append(os.Environ(), "GOOS="+tgt.OS, "GOARCH="+tgt.Arch, "CGO_ENABLED=0")
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("build %s failed: %v\n%s", tgt, err, out)
+			}
+		}
+	})
+
+	// 2. Param names (buf, f, hf, ret, errno), defined uintptr fn type, 9 pointers + large buf,
+	//    bool narrowing, pointer-bearing aggregate pinning, and leaf_getter unsafe.Pointer.
+	t.Run("LocalsBoolPinsAndDefinedFn", func(t *testing.T) {
+		dir := t.TempDir()
+		writeMod(dir)
+		src := `package reg
+
+import (
+	"structs"
+	"unsafe"
+)
+
+type FuncAddr uintptr
+
+type SliceView struct {
+	_    structs.HostLayout
+	Data *byte
+	Len  uintptr
+}
+
+type Big300 struct {
+	_    structs.HostLayout
+	Data [300]byte
+}
+
+type Rec struct {
+	_    structs.HostLayout
+	Data unsafe.Pointer
+}
+
+var symFn, symErrno uintptr
+
+//c0:c reenter
+type api interface {
+	//c0:fn symFn
+	//c0:opt errno=symErrno
+	readLike(f uintptr, buf *byte, n uint32, ret *uint32, errno uintptr) bool
+	callDefinedFn(fn FuncAddr, x int32) bool
+	callNinePtrs(fn uintptr, p0, p1, p2, p3, p4, p5, p6, p7, p8 *byte, big Big300) int32
+	callPtrStruct(fn uintptr, v SliceView) int32
+}
+
+//c0:leaf_getter field=Data
+type recDataCB func(*Rec) unsafe.Pointer
+`
+		if err := os.WriteFile(filepath.Join(dir, "api.go"), []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := GenerateDir(dir, []abi.Target{abi.LinuxAMD64, abi.LinuxARM64, abi.WindowsAMD64}, Options{}); err != nil {
+			t.Fatalf("GenerateDir: %v", err)
+		}
+		linuxGo, err := os.ReadFile(filepath.Join(dir, "c0_gen_linux.go"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Contains(linuxGo, []byte("uint8(")) {
+			t.Fatalf("expected bool return to narrow via uint8(...):\n%s", linuxGo)
+		}
+		if !bytes.Contains(linuxGo, []byte("ExtraPins")) || !bytes.Contains(linuxGo, []byte("LargeBuf")) {
+			t.Fatalf("expected 9+ pointers and >256B buffer to use ExtraPins and LargeBuf:\n%s", linuxGo)
+		}
+		if !bytes.Contains(linuxGo, []byte("unsafe.Pointer(&v)")) {
+			t.Fatalf("expected reentrant pointer-bearing struct to pin &v:\n%s", linuxGo)
+		}
+		for _, tgt := range []abi.Target{abi.LinuxAMD64, abi.LinuxARM64, abi.WindowsAMD64} {
+			cmd := exec.Command("go", "build", ".")
+			cmd.Dir = dir
+			cmd.Env = append(os.Environ(), "GOOS="+tgt.OS, "GOARCH="+tgt.Arch, "CGO_ENABLED=0")
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("build %s failed: %v\n%s", tgt, err, out)
+			}
+		}
+	})
+
+	// 3. Callback-only package links cleanly under CGO_ENABLED=1 (blank-imports c0/rt).
+	t.Run("CallbackOnlyLinksWithCgo", func(t *testing.T) {
+		dir := t.TempDir()
+		writeMod(dir)
+		src := `package main
+
+import "fmt"
+
+//c0:callback target=onCB
+type MyCB func(x int32) int32
+
+func onCB(x int32) int32 { return x + 1 }
+
+func main() { fmt.Println(MyCBAddr()) }
+`
+		if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := GenerateDir(dir, []abi.Target{abi.LinuxAMD64}, Options{}); err != nil {
+			t.Fatalf("GenerateDir: %v", err)
+		}
+		cmd := exec.Command("go", "build", "-buildvcs=false", "-o", filepath.Join(dir, "cb.bin"), ".")
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "CGO_ENABLED=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("CGO_ENABLED=1 build of callback-only package failed: %v\n%s", err, out)
+		}
+	})
+}

@@ -126,6 +126,29 @@ func (t *Type) IsSignedSubWord() bool {
 	return t != nil && (t.Kind == Int8 || t.Kind == Int16)
 }
 
+// ContainsPointer reports whether t is a pointer or a composite type containing
+// at least one pointer field/element.
+func (t *Type) ContainsPointer() bool {
+	if t == nil {
+		return false
+	}
+	switch t.Kind {
+	case Pointer:
+		return true
+	case Array:
+		return t.Len > 0 && t.Elem.ContainsPointer()
+	case Struct:
+		for _, f := range t.Fields {
+			if f.Type.ContainsPointer() {
+				return true
+			}
+		}
+		return false
+	default:
+		return false
+	}
+}
+
 // HFA checks whether t is an AAPCS64 Homogeneous Floating-point Aggregate:
 // a composite type whose flattened leaf fields are 1..4 identical Float32 or
 // Float64 values with no interior or trailing padding.

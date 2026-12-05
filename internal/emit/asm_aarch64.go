@@ -54,7 +54,7 @@ func emitUnixARM64CBStub(b *bytes.Buffer, cb spec.CallbackSpec, plan *abi.Callba
 	emitARM64StorePair(b, "R27", "R30", savedR27Off)
 	fmt.Fprintf(b, "\tMOVD R29, %d(RSP)\n", savedR29Off)
 	if plan.Result.Mode == abi.RetIndirect {
-		fmt.Fprintf(b, "\tMOVD R8, %d(RSP)\n", savedSretOff)
+		fmt.Fprintf(b, "\tMOVD %s, %d(RSP)\n", plan.Result.SRetReg, savedSretOff)
 	}
 
 	// Copy incoming AAPCS64 parameters into cbFrame at 0(RSP).
@@ -161,7 +161,7 @@ func emitWinARM64GeneralCBStub(b *bytes.Buffer, cb spec.CallbackSpec, plan *abi.
 	}
 
 	if plan.Result.Mode == abi.RetIndirect {
-		fmt.Fprintf(b, "\tMOVD R8, %d(RSP)\n", savedSretOff)
+		fmt.Fprintf(b, "\tMOVD %s, %d(RSP)\n", plan.Result.SRetReg, savedSretOff)
 	}
 
 	// Copy incoming args into cbFrame.
@@ -250,6 +250,9 @@ func emitARM64MarshalReturn(b *bytes.Buffer, plan *abi.CallbackPlan, cbFrameOff,
 	case abi.RetIndirect:
 		fmt.Fprintf(b, "\tMOVD %d(RSP), R9\n", savedSretOff)
 		emitARM64CopyMem(b, "RSP", cbFrameOff+plan.Frame.RetOff, "R9", 0, plan.Result.Type.Size)
+		if plan.Result.SRetReg == abi.RegA1 {
+			b.WriteString("\tMOVD R9, R0\n")
+		}
 	}
 }
 

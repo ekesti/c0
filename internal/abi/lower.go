@@ -233,7 +233,7 @@ func lowerRaw(target Target, conv CallConv, sig Signature) (params []ParamLoc, r
 	case target.IsAMD64() && target.IsWindows():
 		params, retLoc, stackBytes = lowerWin64AMD64(conv, sig.Params, res)
 	case target.IsARM64():
-		params, retLoc, stackBytes = lowerAAPCS64(target, sig.Params, res)
+		params, retLoc, stackBytes = lowerAAPCS64(target, conv, sig.Params, res)
 	default:
 		return nil, RetLoc{}, 0, 0, nil, fmt.Errorf("abi: unsupported target %s", target)
 	}
