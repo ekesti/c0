@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/ekesti/c0/internal/abi"
@@ -632,8 +633,23 @@ func main() { fmt.Println(MyCBAddr()) }
 		if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(src), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := GenerateDir(dir, []abi.Target{abi.LinuxAMD64}, Options{}); err != nil {
+		target := abi.LinuxAMD64
+		if host, err := abi.ParseTarget(runtime.GOOS + "/" + runtime.GOARCH); err == nil && !host.IsWindows() {
+			target = host
+		}
+		if _, err := GenerateDir(dir, []abi.Target{target}, Options{}); err != nil {
 			t.Fatalf("GenerateDir: %v", err)
+		}
+		goFile := filepath.Join(dir, "c0_gen_"+target.OS+"_"+target.Arch+".go")
+		goBytes, err := os.ReadFile(goFile)
+		if err != nil {
+			t.Fatalf("read %s: %v", goFile, err)
+		}
+		if !bytes.Contains(goBytes, []byte(`_ "github.com/ekesti/c0/rt"`)) {
+			t.Fatalf("expected callback-only Unix file to blank-import c0/rt:\n%s", goBytes)
+		}
+		if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+			return
 		}
 		cmd := exec.Command("go", "build", "-buildvcs=false", "-o", filepath.Join(dir, "cb.bin"), ".")
 		cmd.Dir = dir
