@@ -35,22 +35,23 @@ type Result struct {
 
 // CallSpec describes one Go->C/ObjC/COM call wrapper to generate.
 type CallSpec struct {
-	Name         string       // Generated Go function name (or var name when AssignVar is true)
-	AssignVar    bool         // True => emit _c0_impl_<Name> and bind package var <Name> in init()
-	Conv         abi.CallConv // ConvC, ConvObjC, ConvCOM
-	NoReenter    bool         // True => stack frame + //go:noescape (0 allocs, no pool)
-	CaptureErrno bool         // True => return trailing uintptr errno
-	ErrnoFnExpr  string       // Unix __errno_location / __error / __errno uintptr expr (optional on Windows)
-	FnExpr       string       // Package-level uintptr expression (empty => explicit fn uintptr arg 0)
-	FnStretExpr  string       // Optional darwin/amd64 and ios/amd64 objc_msgSend_stret / objc_msgSendSuper_stret expression
-	ExplicitFn   bool         // True when Go wrapper takes fn uintptr as first parameter
-	ObjCSel      string       // Non-empty for ObjC methods with a fixed selector name
-	ObjCSelVar   string       // Optional existing package-level selector var expression
-	ObjCSuper    bool         // True when calling msgSendSuper
-	COMSlot      int          // Vtable slot index for ConvCOM (-1 if not COM)
-	Params       []Param      // Full ABI parameter list (for ObjC includes receiver & sel; for COM includes self)
-	GoParams     []Param      // Parameters exposed on the generated Go wrapper signature
-	Result       Result
+	Name           string       // Generated Go function name (or var name when AssignVar is true)
+	AssignVar      bool         // True => emit _c0_impl_<Name> and bind package var <Name> in init()
+	Conv           abi.CallConv // ConvC, ConvObjC, ConvCOM
+	NoReenter      bool         // True => stack frame + //go:noescape (0 allocs, no pool)
+	CaptureErrno   bool         // True => return trailing uintptr errno
+	ErrnoFnExpr    string       // Unix __errno_location / __error / __errno uintptr expr (optional on Windows)
+	FnExpr         string       // Package-level uintptr expression (empty => explicit fn uintptr arg 0)
+	FnStretExpr    string       // Optional darwin/amd64 and ios/amd64 objc_msgSend_stret / objc_msgSendSuper_stret expression
+	FnStretMissing bool         // True if FnStretExpr is not declared on this target (e.g. amd64-only stret var on arm64)
+	ExplicitFn     bool         // True when Go wrapper takes fn uintptr as first parameter
+	ObjCSel        string       // Non-empty for ObjC methods with a fixed selector name
+	ObjCSelVar     string       // Optional existing package-level selector var expression
+	ObjCSuper      bool         // True when calling msgSendSuper
+	COMSlot        int          // Vtable slot index for ConvCOM (-1 if not COM)
+	Params         []Param      // Full ABI parameter list (for ObjC includes receiver & sel; for COM includes self)
+	GoParams       []Param      // Parameters exposed on the generated Go wrapper signature
+	Result         Result
 }
 
 // CallbackSpec describes one C->Go callback entry point to generate.

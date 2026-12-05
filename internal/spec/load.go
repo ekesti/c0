@@ -66,13 +66,9 @@ func DiscoverTargets(dir string) ([]abi.Target, error) {
 		if err != nil {
 			return nil, err
 		}
-		explicit, err := findExplicitTargets(file)
+		candidates, err := findFileTargets(file)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
-		}
-		candidates := abi.AllTargets
-		if len(explicit) > 0 {
-			candidates = explicit
 		}
 		for _, t := range candidates {
 			if (expr != nil && !matchesTarget(expr, t)) || !matchesFilenameTarget(name, t) {
@@ -165,7 +161,7 @@ func matchesTarget(expr constraint.Expr, t abi.Target) bool {
 		case "unix":
 			return !t.IsWindows()
 		case "cgo":
-			return false
+			return t.OS == "android" || t.OS == "ios"
 		default:
 			return strings.HasPrefix(tag, "go1.")
 		}
@@ -234,7 +230,11 @@ func (s *sourceImporter) Import(path string) (*types.Package, error) {
 
 	cmd := exec.Command("go", "list", "-e", "-f", "{{.Dir}}", path)
 	cmd.Dir = s.workDir
-	cmd.Env = append(os.Environ(), "GOOS="+s.target.OS, "GOARCH="+s.target.Arch, "CGO_ENABLED=0")
+	cgoEnv := "CGO_ENABLED=0"
+	if s.target.OS == "android" || s.target.OS == "ios" {
+		cgoEnv = "CGO_ENABLED=1"
+	}
+	cmd.Env = append(os.Environ(), "GOOS="+s.target.OS, "GOARCH="+s.target.Arch, cgoEnv)
 	out, err := cmd.Output()
 	if err != nil {
 		return s.def.Import(path)

@@ -37,7 +37,10 @@ func ParsePackage(dir string, target abi.Target) (*Package, error) {
 		IgnoreFuncBodies: true,
 		Error:            func(error) {}, // Tolerate unrelated missing generated symbols; c0 types are validated strictly.
 	}
-	tpkg, _ := conf.Check(pkgName, fset, files, nil)
+	info := &types.Info{
+		Implicits: make(map[ast.Node]types.Object),
+	}
+	tpkg, _ := conf.Check(pkgName, fset, files, info)
 
 	p := &Package{
 		Name:   pkgName,
@@ -47,7 +50,7 @@ func ParsePackage(dir string, target abi.Target) (*Package, error) {
 	neededImports := make(map[string]ImportSpec)
 
 	for fi, f := range files {
-		fileImports := collectFileImports(f)
+		fileImports := collectFileImports(f, info)
 		for _, decl := range f.Decls {
 			gd, ok := decl.(*ast.GenDecl)
 			if !ok {
@@ -195,6 +198,7 @@ func parseItemAttrs(doc *ast.CommentGroup, name string) (map[string]string, erro
 func buildCallSpec(
 	p *Package,
 	fset *token.FileSet,
+	tpkg *types.Package,
 	sizes types.Sizes,
 	name string,
 	ft *ast.FuncType,
@@ -276,6 +280,9 @@ func buildCallSpec(
 		} else {
 			cs.FnExpr = group.msgSendExpr
 			cs.FnStretExpr = group.msgSendStretExpr
+		}
+		if cs.FnStretExpr != "" && !exprRootDeclared(cs.FnStretExpr, p.Target, tpkg, fileImports) {
+			cs.FnStretMissing = true
 		}
 		selName := mAttrs["sel"]
 		selVar := mAttrs["selVar"]
@@ -395,7 +402,7 @@ func parseVarDecl(
 			if !ok {
 				return fmt.Errorf("%s:%s: var type is not a function signature", fileName, ident.Name)
 			}
-			cs, err := buildCallSpec(p, fset, sizes, ident.Name, ft, sig, group, itemAttrs, true, fileImports, neededImports)
+			cs, err := buildCallSpec(p, fset, tpkg, sizes, ident.Name, ft, sig, group, itemAttrs, true, fileImports, neededImports)
 			if err != nil {
 				return fmt.Errorf("%s:%w", fileName, err)
 			}
@@ -458,7 +465,7 @@ func parseInterfaceDecl(
 		if err != nil {
 			return err
 		}
-		cs, err := buildCallSpec(p, fset, sizes, mName, ft, sig, group, mAttrs, false, fileImports, neededImports)
+		cs, err := buildCallSpec(p, fset, tpkg, sizes, mName, ft, sig, group, mAttrs, false, fileImports, neededImports)
 		if err != nil {
 			return fmt.Errorf("method %w", err)
 		}
@@ -498,7 +505,9 @@ func parseCallbackDecl(
 	if err != nil {
 		return err
 	}
-	res, err := extractResult(fset, ft.Results, sig.Results(), sizes, fileImports, neededImports)
+	// Leaf getters only emit func <Name>Addr() uintptr in generated Go, so their
+	// return type's imports must not be added to neededImports.
+	res, err := extractResult(fset, ft.Results, sig.Results(), sizes, fileImports, map[string]ImportSpec{})
 	if err != nil {
 		return err
 	}
@@ -586,7 +595,9 @@ func parseLeafGetterDecl(
 		}
 	}
 
-	res, err := extractResult(fset, ft.Results, sig.Results(), sizes, fileImports, neededImports)
+	// Leaf getters only emit func <Name>Addr() uintptr in generated Go, so their
+	// return type's imports must not be added to neededImports.
+	res, err := extractResult(fset, ft.Results, sig.Results(), sizes, fileImports, map[string]ImportSpec{})
 	if err != nil {
 		return err
 	}
@@ -832,9 +843,17 @@ func parseDirective(line string) (kind string, attrs map[string]string, err erro
 
 func hasFlag(attrs map[string]string, name string) bool { return attrs[name] == "true" }
 
-func findExplicitTargets(f *ast.File) ([]abi.Target, error) {
+func findFileTargets(f *ast.File) ([]abi.Target, error) {
 	var out []abi.Target
 	seen := make(map[abi.Target]bool)
+	addTargets := func(list []abi.Target) {
+		for _, t := range list {
+			if !seen[t] {
+				seen[t] = true
+				out = append(out, t)
+			}
+		}
+	}
 	addFromDoc := func(doc *ast.CommentGroup) error {
 		line, ok := extractDirective(doc)
 		if !ok {
@@ -846,18 +865,14 @@ func findExplicitTargets(f *ast.File) ([]abi.Target, error) {
 		}
 		tlist, ok := attrs["targets"]
 		if !ok {
+			addTargets(abi.AllTargets)
 			return nil
 		}
 		parsed, err := abi.ParseTargetList(tlist)
 		if err != nil {
 			return err
 		}
-		for _, t := range parsed {
-			if !seen[t] {
-				seen[t] = true
-				out = append(out, t)
-			}
-		}
+		addTargets(parsed)
 		return nil
 	}
 
@@ -866,8 +881,11 @@ func findExplicitTargets(f *ast.File) ([]abi.Target, error) {
 		if !ok || (gd.Tok != token.TYPE && gd.Tok != token.VAR) {
 			continue
 		}
-		if err := addFromDoc(gd.Doc); err != nil {
-			return nil, err
+		if _, hasBlockDir := extractDirective(gd.Doc); hasBlockDir {
+			if err := addFromDoc(gd.Doc); err != nil {
+				return nil, err
+			}
+			continue
 		}
 		for _, sp := range gd.Specs {
 			switch s := sp.(type) {
@@ -915,7 +933,7 @@ func exprString(fset *token.FileSet, e ast.Expr) string {
 	return buf.String()
 }
 
-func collectFileImports(f *ast.File) map[string]ImportSpec {
+func collectFileImports(f *ast.File, info *types.Info) map[string]ImportSpec {
 	m := make(map[string]ImportSpec, len(f.Imports))
 	for _, im := range f.Imports {
 		p := strings.Trim(im.Path.Value, `"`)
@@ -927,10 +945,44 @@ func collectFileImports(f *ast.File) map[string]ImportSpec {
 			}
 			alias = im.Name.Name
 			localName = alias
+		} else if info != nil {
+			if pkgName, ok := info.Implicits[im].(*types.PkgName); ok && pkgName.Name() != "" {
+				localName = pkgName.Name()
+			}
 		}
 		m[localName] = ImportSpec{Alias: alias, Path: p}
 	}
 	return m
+}
+
+func exprRootDeclared(expr string, _ abi.Target, tpkg *types.Package, fileImports map[string]ImportSpec) bool {
+	if tpkg == nil {
+		return true
+	}
+	e, err := parser.ParseExpr(expr)
+	if err != nil {
+		return true
+	}
+	for {
+		switch x := e.(type) {
+		case *ast.Ident:
+			if tpkg.Scope().Lookup(x.Name) != nil {
+				return true
+			}
+			_, ok := fileImports[x.Name]
+			return ok
+		case *ast.SelectorExpr:
+			e = x.X
+		case *ast.ParenExpr:
+			e = x.X
+		case *ast.StarExpr:
+			e = x.X
+		case *ast.IndexExpr:
+			e = x.X
+		default:
+			return true
+		}
+	}
 }
 
 func recordNeededImports(e ast.Expr, fileImports map[string]ImportSpec, needed map[string]ImportSpec) {

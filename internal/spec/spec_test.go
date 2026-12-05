@@ -331,4 +331,57 @@ func TestDiscoverMobileTargetsAndFilenameImplications(t *testing.T) {
 	if _, err := ParsePackage(dir, abi.AndroidARM64); err == nil {
 		t.Fatalf("expected //c0:objc to fail on android/arm64")
 	}
+
+	// cgo && android tag is discovered on android targets.
+	cgoDir := t.TempDir()
+	cgoSrc := "//go:build cgo && android\n\npackage cgopkg\nvar fn uintptr\n//c0:fn fn\nvar native func()\n"
+	if err := os.WriteFile(filepath.Join(cgoDir, "cgo.go"), []byte(cgoSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cgoTargets, err := DiscoverTargets(cgoDir)
+	if err != nil {
+		t.Fatalf("DiscoverTargets(cgo && android): %v", err)
+	}
+	if len(cgoTargets) != 2 || cgoTargets[0] != abi.AndroidAMD64 || cgoTargets[1] != abi.AndroidARM64 {
+		t.Fatalf("DiscoverTargets(cgo && android) = %v, want [android/amd64 android/arm64]", cgoTargets)
+	}
+
+	// Mixing a targets=android/arm64 decl with an unrestricted decl in one file discovers all targets.
+	mixDir := t.TempDir()
+	mixSrc := `package mix
+var f1, f2 uintptr
+//c0:fn f1 targets=android/arm64
+var onlyAndroid func()
+//c0:fn f2
+var portable func()
+`
+	if err := os.WriteFile(filepath.Join(mixDir, "mix.go"), []byte(mixSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mixTargets, err := DiscoverTargets(mixDir)
+	if err != nil {
+		t.Fatalf("DiscoverTargets(mixed): %v", err)
+	}
+	if len(mixTargets) != len(abi.AllTargets) {
+		t.Fatalf("DiscoverTargets(mixed) len = %d (%v), want all %d targets", len(mixTargets), mixTargets, len(abi.AllTargets))
+	}
+
+	// Leaf getter returning unsafe.Pointer must not add unused "unsafe" import.
+	leafDir := t.TempDir()
+	leafSrc := `package leaf
+import "unsafe"
+type Rec struct { Data unsafe.Pointer }
+//c0:leaf_getter field=Data
+type DataCB func(*Rec) unsafe.Pointer
+`
+	if err := os.WriteFile(filepath.Join(leafDir, "leaf.go"), []byte(leafSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	leafPkg, err := ParsePackage(leafDir, abi.LinuxAMD64)
+	if err != nil {
+		t.Fatalf("ParsePackage(leaf): %v", err)
+	}
+	if len(leafPkg.Imports) != 0 {
+		t.Fatalf("leaf getter should not carry unused imports, got %+v", leafPkg.Imports)
+	}
 }
