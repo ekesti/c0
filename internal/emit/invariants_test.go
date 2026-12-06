@@ -175,4 +175,94 @@ func uiaSetValueImpl(this uintptr, value float64) uintptr                { retur
 			t.Fatalf("build etchpat (%s) failed: %v\n%s", tgt, err, out)
 		}
 	}
+
+	// 5. RISC-V 64 and LoongArch 64 invariants:
+	//    - rt/rt_unix_loong64.s must never touch callee-saved R30
+	//    - rt/rt_unix_riscv64.s must never reference assembler temp X31
+	//    - generated callbacks save/restore R30 (loong64) and X1 (riscv64), and NaN-box float32.
+	rtLA64, err := os.ReadFile(filepath.Join(repoRoot, "rt", "rt_unix_loong64.s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if regexp.MustCompile(`\bR30\b`).MatchString(string(rtLA64)) {
+		t.Fatalf("rt/rt_unix_loong64.s must never touch callee-saved R30")
+	}
+	rtRV64, err := os.ReadFile(filepath.Join(repoRoot, "rt", "rt_unix_riscv64.s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if regexp.MustCompile(`\bX31\b`).MatchString(string(rtRV64)) {
+		t.Fatalf("rt/rt_unix_riscv64.s must never touch assembler temp X31")
+	}
+
+	lpDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(lpDir, "go.mod"), []byte(mod), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lpDir, "go.sum"), []byte(sum), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	lpSrc := `//go:build linux && !android
+
+package lp64dpat
+
+import "structs"
+
+type Mixed struct {
+	_ structs.HostLayout
+	A int32
+	B float32
+}
+
+var symFn uintptr
+
+//c0:fn symFn noreenter
+var callMixed func(m Mixed, x float32, u uint32) float32
+
+//c0:callback target=cbImpl
+type floatCB func(a int32, b float32) float32
+
+func cbImpl(a int32, b float32) float32 { return float32(a) + b }
+`
+	if err := os.WriteFile(filepath.Join(lpDir, "api.go"), []byte(lpSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := GenerateDir(lpDir, []abi.Target{abi.LinuxRISCV64, abi.LinuxLOONG64}, Options{}); err != nil {
+		t.Fatalf("GenerateDir LP64D: %v", err)
+	}
+	lpGo, err := os.ReadFile(filepath.Join(lpDir, "c0_gen_linux.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(lpGo), "| 0xffffffff00000000") {
+		t.Fatalf("LP64D Go lowering must NaN-box float32 register args:\n%s", lpGo)
+	}
+	if !strings.Contains(string(lpGo), "int64(int32(") {
+		t.Fatalf("LP64D Go lowering must sign-extend int32/uint32 register args:\n%s", lpGo)
+	}
+	rvAsm, err := os.ReadFile(filepath.Join(lpDir, "c0_gen_linux_riscv64.s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if regexp.MustCompile(`\bX31\b`).MatchString(string(rvAsm)) {
+		t.Fatalf("riscv64 callback asm must never touch X31:\n%s", rvAsm)
+	}
+	if !strings.Contains(string(rvAsm), "MOVF ") {
+		t.Fatalf("riscv64 float32 callback must use MOVF for automatic NaN-boxing:\n%s", rvAsm)
+	}
+	laAsm, err := os.ReadFile(filepath.Join(lpDir, "c0_gen_linux_loong64.s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(laAsm), "MOVV R30,") || !strings.Contains(string(laAsm), ", R30") {
+		t.Fatalf("loong64 callback asm must save and restore R30:\n%s", laAsm)
+	}
+	for _, tgt := range []abi.Target{abi.LinuxRISCV64, abi.LinuxLOONG64} {
+		cmd := exec.Command("go", "build", ".")
+		cmd.Dir = lpDir
+		cmd.Env = append(os.Environ(), "GOOS="+tgt.OS, "GOARCH="+tgt.Arch, "CGO_ENABLED=0")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("build lp64dpat (%s) failed: %v\n%s", tgt, err, out)
+		}
+	}
 }

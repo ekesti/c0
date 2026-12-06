@@ -440,3 +440,168 @@ func TestMobileTargetLowering(t *testing.T) {
 		}
 	}
 }
+
+func TestBSDTargetLowering(t *testing.T) {
+	mixed := StructType("Mixed", []Field{
+		{Name: "A", Type: Int32Type()},
+		{Name: "B", Type: Float64Type()},
+	})
+	rect := nsRectType()
+
+	for _, tgt := range []Target{FreeBSDAMD64, NetBSDAMD64} {
+		if !tgt.NeedsFakeCgo() {
+			t.Fatalf("%s must report NeedsFakeCgo() == true", tgt)
+		}
+		plan, err := LowerCall(tgt, ConvC, Signature{
+			Params: []*Type{mixed, rect},
+			Result: mixed,
+		})
+		if err != nil {
+			t.Fatalf("LowerCall(%s): %v", tgt, err)
+		}
+		if got := plan.Params[0].Pieces; len(got) != 2 || got[0].Reg != RegDI || got[1].Reg != RegX0 {
+			t.Fatalf("%s mixed param = %+v, want [DI, X0]", tgt, got)
+		}
+		if plan.Result.Mode != RetDirect || plan.Result.Pieces[0].Reg != RegAX || plan.Result.Pieces[1].Reg != RegX0 {
+			t.Fatalf("%s mixed return = %+v, want [AX, X0]", tgt, plan.Result)
+		}
+	}
+
+	for _, tgt := range []Target{FreeBSDARM64, NetBSDARM64} {
+		if !tgt.NeedsFakeCgo() {
+			t.Fatalf("%s must report NeedsFakeCgo() == true", tgt)
+		}
+		plan, err := LowerCall(tgt, ConvC, Signature{
+			Params: []*Type{rect},
+			Result: rect,
+		})
+		if err != nil {
+			t.Fatalf("LowerCall(%s): %v", tgt, err)
+		}
+		if len(plan.Params[0].Pieces) != 4 || plan.Params[0].Pieces[3].Reg != RegF3 {
+			t.Fatalf("%s NSRect param = %+v, want HFA F0..F3", tgt, plan.Params[0])
+		}
+		if plan.Result.Mode != RetDirect || len(plan.Result.Pieces) != 4 || plan.Result.Pieces[3].Reg != RegF3 {
+			t.Fatalf("%s NSRect return = %+v, want HFA F0..F3", tgt, plan.Result)
+		}
+	}
+}
+
+func TestLP64DLowering(t *testing.T) {
+	targets := []struct {
+		tgt Target
+		gp  [8]Reg
+		fp  [8]Reg
+	}{
+		{LinuxRISCV64, riscv64GPRegs, riscv64FPRegs},
+		{LinuxLOONG64, loong64GPRegs, loong64FPRegs},
+	}
+
+	mixedIF := StructType("MixedIF", []Field{
+		{Name: "A", Type: Int32Type()},
+		{Name: "B", Type: Float64Type()},
+	})
+	mixedFI := StructType("MixedFI", []Field{
+		{Name: "A", Type: Float64Type()},
+		{Name: "B", Type: Int16Type()},
+	})
+	pairF32 := StructType("PairF32", []Field{
+		{Name: "A", Type: Float32Type()},
+		{Name: "B", Type: Float32Type()},
+	})
+	pairI64 := StructType("PairI64", []Field{
+		{Name: "A", Type: Int64Type()},
+		{Name: "B", Type: Int64Type()},
+	})
+	threeF32 := frameRateRangeType()
+	rect := nsRectType()
+
+	for _, tc := range targets {
+		t.Run(tc.tgt.String(), func(t *testing.T) {
+			if !tc.tgt.NeedsFakeCgo() || !tc.tgt.NeedsFloat32NaNBox() {
+				t.Fatalf("%s flags mismatch", tc.tgt)
+			}
+
+			// 1. Mixed 1I+1F, 1F+1I, 2F, and 3F (integer fallback!) structs.
+			plan, err := LowerCall(tc.tgt, ConvC, Signature{
+				Params: []*Type{mixedIF, mixedFI, pairF32, threeF32},
+				Result: mixedIF,
+			})
+			if err != nil {
+				t.Fatalf("LowerCall: %v", err)
+			}
+			// mixedIF: int32 -> a0 (SignExt), float64 -> fa0
+			if p := plan.Params[0].Pieces; len(p) != 2 || p[0].Reg != tc.gp[0] || !p[0].SignExt || p[1].Reg != tc.fp[0] {
+				t.Fatalf("mixedIF = %+v, want [a0(SignExt), fa0]", p)
+			}
+			// mixedFI: float64 -> fa1, int16 -> a1 (SignExt)
+			if p := plan.Params[1].Pieces; len(p) != 2 || p[0].Reg != tc.fp[1] || p[1].Reg != tc.gp[1] || !p[1].SignExt {
+				t.Fatalf("mixedFI = %+v, want [fa1, a1(SignExt)]", p)
+			}
+			// pairF32: 2 float32 -> fa2, fa3
+			if p := plan.Params[2].Pieces; len(p) != 2 || p[0].Reg != tc.fp[2] || p[1].Reg != tc.fp[3] {
+				t.Fatalf("pairF32 = %+v, want [fa2, fa3]", p)
+			}
+			// threeF32 (12B, 3 floats): NOT eligible for FP convention -> raw integer words in a2 (8B) and a3 (4B).
+			if p := plan.Params[3].Pieces; len(p) != 2 || p[0].Reg != tc.gp[2] || p[0].Size != 8 || p[1].Reg != tc.gp[3] || p[1].Size != 4 {
+				t.Fatalf("threeF32 = %+v, want [a2(8B), a3(4B)]", p)
+			}
+			// mixedIF return: int32 -> a0 (SignExt), float64 -> fa0
+			if plan.Result.Mode != RetDirect || len(plan.Result.Pieces) != 2 ||
+				plan.Result.Pieces[0].Reg != tc.gp[0] || !plan.Result.Pieces[0].SignExt ||
+				plan.Result.Pieces[1].Reg != tc.fp[0] {
+				t.Fatalf("mixedIF return = %+v, want [a0(SignExt), fa0]", plan.Result)
+			}
+
+			// 2. Scalar float spills to GP registers (a0..a7) after fa0..fa7 before hitting stack.
+			var floatParams []*Type
+			for range 10 {
+				floatParams = append(floatParams, Float64Type())
+			}
+			plan, err = LowerCall(tc.tgt, ConvC, Signature{Params: floatParams})
+			if err != nil {
+				t.Fatalf("10 floats: %v", err)
+			}
+			if plan.Params[7].Pieces[0].Reg != tc.fp[7] {
+				t.Fatalf("float[7] = %+v, want fa7", plan.Params[7])
+			}
+			if plan.Params[8].Pieces[0].Reg != tc.gp[0] || plan.Params[9].Pieces[0].Reg != tc.gp[1] {
+				t.Fatalf("float[8..9] = %+v / %+v, want a0 / a1", plan.Params[8], plan.Params[9])
+			}
+
+			// 3. >16B struct return consumes a0 for hidden sret; >16B param passes indirectly in a1.
+			plan, err = LowerCall(tc.tgt, ConvC, Signature{
+				Params: []*Type{rect, Int64Type()},
+				Result: rect,
+			})
+			if err != nil {
+				t.Fatalf("rect sret: %v", err)
+			}
+			if plan.Result.Mode != RetIndirect || plan.Result.SRetReg != tc.gp[0] {
+				t.Fatalf("rect result = %+v, want RetIndirect in a0", plan.Result)
+			}
+			if plan.Params[0].Mode != PassIndirect || plan.Params[0].PtrDest.Reg != tc.gp[1] {
+				t.Fatalf("rect param = %+v, want PassIndirect in a1", plan.Params[0])
+			}
+			if plan.Params[1].Pieces[0].Reg != tc.gp[2] {
+				t.Fatalf("int64 param after sret+indirect = %+v, want a2", plan.Params[1])
+			}
+
+			// 4. Register-stack split: 7 int64s (a0..a6) + PairI64 (16B) -> first 8B in a7, second 8B at stack[0].
+			splitParams := make([]*Type, 8)
+			for i := range 7 {
+				splitParams[i] = Int64Type()
+			}
+			splitParams[7] = pairI64
+			plan, err = LowerCall(tc.tgt, ConvC, Signature{Params: splitParams})
+			if err != nil {
+				t.Fatalf("split struct: %v", err)
+			}
+			if p := plan.Params[7].Pieces; len(p) != 2 ||
+				p[0].OnStack || p[0].Reg != tc.gp[7] || p[0].Offset != 0 ||
+				!p[1].OnStack || p[1].StackOff != 0 || p[1].Offset != 8 {
+				t.Fatalf("split pairI64 = %+v, want [a7@0, stack[0]@8]", p)
+			}
+		})
+	}
+}

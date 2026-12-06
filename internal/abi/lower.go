@@ -47,42 +47,114 @@ const (
 	RegF5
 	RegF6
 	RegF7
+
+	// RISC-V 64 GP registers (a0..a7 = X10..X17)
+	RegRV_A0
+	RegRV_A1
+	RegRV_A2
+	RegRV_A3
+	RegRV_A4
+	RegRV_A5
+	RegRV_A6
+	RegRV_A7
+
+	// RISC-V 64 FP registers (fa0..fa7 = F10..F17)
+	RegRV_FA0
+	RegRV_FA1
+	RegRV_FA2
+	RegRV_FA3
+	RegRV_FA4
+	RegRV_FA5
+	RegRV_FA6
+	RegRV_FA7
+
+	// LoongArch 64 GP registers (a0..a7 = R4..R11)
+	RegLA_A0
+	RegLA_A1
+	RegLA_A2
+	RegLA_A3
+	RegLA_A4
+	RegLA_A5
+	RegLA_A6
+	RegLA_A7
+
+	// LoongArch 64 FP registers (fa0..fa7 = F0..F7)
+	RegLA_FA0
+	RegLA_FA1
+	RegLA_FA2
+	RegLA_FA3
+	RegLA_FA4
+	RegLA_FA5
+	RegLA_FA6
+	RegLA_FA7
 )
 
 var regNames = [...]string{
-	RegNone: "<none>",
-	RegAX:   "AX",
-	RegCX:   "CX",
-	RegDX:   "DX",
-	RegSI:   "SI",
-	RegDI:   "DI",
-	RegR8:   "R8",
-	RegR9:   "R9",
-	RegX0:   "X0",
-	RegX1:   "X1",
-	RegX2:   "X2",
-	RegX3:   "X3",
-	RegX4:   "X4",
-	RegX5:   "X5",
-	RegX6:   "X6",
-	RegX7:   "X7",
-	RegA0:   "R0",
-	RegA1:   "R1",
-	RegA2:   "R2",
-	RegA3:   "R3",
-	RegA4:   "R4",
-	RegA5:   "R5",
-	RegA6:   "R6",
-	RegA7:   "R7",
-	RegA8:   "R8",
-	RegF0:   "F0",
-	RegF1:   "F1",
-	RegF2:   "F2",
-	RegF3:   "F3",
-	RegF4:   "F4",
-	RegF5:   "F5",
-	RegF6:   "F6",
-	RegF7:   "F7",
+	RegNone:   "<none>",
+	RegAX:     "AX",
+	RegCX:     "CX",
+	RegDX:     "DX",
+	RegSI:     "SI",
+	RegDI:     "DI",
+	RegR8:     "R8",
+	RegR9:     "R9",
+	RegX0:     "X0",
+	RegX1:     "X1",
+	RegX2:     "X2",
+	RegX3:     "X3",
+	RegX4:     "X4",
+	RegX5:     "X5",
+	RegX6:     "X6",
+	RegX7:     "X7",
+	RegA0:     "R0",
+	RegA1:     "R1",
+	RegA2:     "R2",
+	RegA3:     "R3",
+	RegA4:     "R4",
+	RegA5:     "R5",
+	RegA6:     "R6",
+	RegA7:     "R7",
+	RegA8:     "R8",
+	RegF0:     "F0",
+	RegF1:     "F1",
+	RegF2:     "F2",
+	RegF3:     "F3",
+	RegF4:     "F4",
+	RegF5:     "F5",
+	RegF6:     "F6",
+	RegF7:     "F7",
+	RegRV_A0:  "X10",
+	RegRV_A1:  "X11",
+	RegRV_A2:  "X12",
+	RegRV_A3:  "X13",
+	RegRV_A4:  "X14",
+	RegRV_A5:  "X15",
+	RegRV_A6:  "X16",
+	RegRV_A7:  "X17",
+	RegRV_FA0: "F10",
+	RegRV_FA1: "F11",
+	RegRV_FA2: "F12",
+	RegRV_FA3: "F13",
+	RegRV_FA4: "F14",
+	RegRV_FA5: "F15",
+	RegRV_FA6: "F16",
+	RegRV_FA7: "F17",
+	RegLA_A0:  "R4",
+	RegLA_A1:  "R5",
+	RegLA_A2:  "R6",
+	RegLA_A3:  "R7",
+	RegLA_A4:  "R8",
+	RegLA_A5:  "R9",
+	RegLA_A6:  "R10",
+	RegLA_A7:  "R11",
+	RegLA_FA0: "F0",
+	RegLA_FA1: "F1",
+	RegLA_FA2: "F2",
+	RegLA_FA3: "F3",
+	RegLA_FA4: "F4",
+	RegLA_FA5: "F5",
+	RegLA_FA6: "F6",
+	RegLA_FA7: "F7",
 }
 
 func (r Reg) String() string {
@@ -93,7 +165,10 @@ func (r Reg) String() string {
 }
 
 func (r Reg) IsFP() bool {
-	return (r >= RegX0 && r <= RegX7) || (r >= RegF0 && r <= RegF7)
+	return (r >= RegX0 && r <= RegX7) ||
+		(r >= RegF0 && r <= RegF7) ||
+		(r >= RegRV_FA0 && r <= RegRV_FA7) ||
+		(r >= RegLA_FA0 && r <= RegLA_FA7)
 }
 
 // Piece locates one contiguous slice of a parameter or return value in a
@@ -104,6 +179,7 @@ type Piece struct {
 	Reg      Reg   // Target/source register (RegNone if OnStack)
 	OnStack  bool
 	StackOff int64 // Byte offset from SP at call site (includes Win64 shadow space)
+	SignExt  bool  // Sign-extend sub-64-bit integer value into GP register (LP64D)
 }
 
 // PassMode specifies whether a parameter value is transferred directly or via a
@@ -234,6 +310,8 @@ func lowerRaw(target Target, conv CallConv, sig Signature) (params []ParamLoc, r
 		params, retLoc, stackBytes = lowerWin64AMD64(conv, sig.Params, res)
 	case target.IsARM64():
 		params, retLoc, stackBytes = lowerAAPCS64(target, conv, sig.Params, res)
+	case target.IsLP64D():
+		params, retLoc, stackBytes = lowerLP64D(target, sig.Params, res)
 	default:
 		return nil, RetLoc{}, 0, 0, nil, fmt.Errorf("abi: unsupported target %s", target)
 	}
@@ -331,7 +409,7 @@ func computeCallFrame(target Target, params []*Type, res *Type, captureErrno boo
 	fl.SavedFrameOff = asmOff
 	asmOff += 8
 
-	if target.IsARM64() {
+	if target.IsARM64() || target.IsLP64D() {
 		asmOff = alignUp(asmOff, 16) + 16
 	}
 	fl.AsmFrameSize = alignUp(asmOff, 16)

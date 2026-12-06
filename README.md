@@ -5,7 +5,9 @@
 
 Compile-time ABI stub and callback generator for Go (`CGO_ENABLED=0` on desktop, plus `CGO_ENABLED=1` mobile builds on Android and iOS).
 
-`c0` reads `//c0:` directives on Go `var` and `type` declarations and generates target-specific Go wrappers and Plan 9 assembly (`.s`) for C, Apple Objective-C (`objc_msgSend` / `objc_msgSend_stret` on macOS and iOS), and Windows COM across `linux`, `android`, `darwin`, `ios`, and `windows` (`amd64` and `arm64`).
+`c0` reads `//c0:` directives on Go `var` and `type` declarations and generates target-specific Go wrappers and Plan 9 assembly (`.s`) for C, Apple Objective-C (`objc_msgSend` / `objc_msgSend_stret` on macOS and iOS), and Windows COM across `linux` (`amd64`, `arm64`, `riscv64`, `loong64`), `freebsd` (`amd64`, `arm64`), `netbsd` (`amd64`, `arm64`), `darwin` (`amd64`, `arm64`), `windows` (`amd64`, `arm64`), `android` (`amd64`, `arm64`), and `ios` (`amd64`, `arm64`).
+
+On FreeBSD with `CGO_ENABLED=0`, pass `-gcflags="github.com/ebitengine/purego/internal/fakecgo=-std"` (required by `purego`'s FreeBSD `fakecgo`).
 
 #### Why c0?
 

@@ -44,10 +44,10 @@ jobs:
         env:
           CGO_ENABLED: "0"
         run: |
-          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
+          for target in linux/amd64 linux/arm64 linux/riscv64 linux/loong64 darwin/amd64 darwin/arm64 freebsd/amd64 freebsd/arm64 netbsd/amd64 netbsd/arm64 windows/amd64 windows/arm64; do
             GOOS=${target%/*} GOARCH=${target#*/} go build ./cmd/c0
           done
-          for target in linux/amd64 linux/arm64 android/amd64 android/arm64 darwin/amd64 darwin/arm64 ios/amd64 ios/arm64 windows/amd64 windows/arm64; do
+          for target in linux/amd64 linux/arm64 linux/riscv64 linux/loong64 android/amd64 android/arm64 darwin/amd64 darwin/arm64 ios/amd64 ios/arm64 freebsd/amd64 freebsd/arm64 netbsd/amd64 netbsd/arm64 windows/amd64 windows/arm64; do
             GOOS=${target%/*} GOARCH=${target#*/} go build ./rt
           done
 
@@ -74,3 +74,27 @@ jobs:
         env:
           CGO_ENABLED: "0"
         run: go test -v -count=1 ./...
+
+  test-riscv64-qemu:
+    name: Test (linux/riscv64 via QEMU)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Install RISC-V cross toolchain and QEMU user-mode
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-riscv64-linux-gnu qemu-user
+
+      - name: Run C ABI oracle and differential fuzzer on linux/riscv64
+        env:
+          CGO_ENABLED: "0"
+          C0_ORACLE_TARGET: linux/riscv64
+          C0_ORACLE_CC: riscv64-linux-gnu-gcc
+          C0_ORACLE_EXEC: qemu-riscv64 -L /usr/riscv64-linux-gnu
+        run: go test -v -count=1 -run 'TestOracle' .

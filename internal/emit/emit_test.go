@@ -219,7 +219,13 @@ type d3dContext interface {
 	// Cross-compile AND assemble every target.
 	for _, target := range abi.AllTargets {
 		t.Run(target.String(), func(t *testing.T) {
-			cmd := exec.Command("go", "build", ".")
+			buildArgs := []string{"build"}
+			if target.OS == "freebsd" {
+				// purego/internal/fakecgo/freebsd.go requires -std for //go:cgo_export_dynamic under CGO_ENABLED=0.
+				buildArgs = append(buildArgs, "-gcflags=github.com/ebitengine/purego/internal/fakecgo=-std")
+			}
+			buildArgs = append(buildArgs, ".")
+			cmd := exec.Command("go", buildArgs...)
 			cmd.Dir = dir
 			cmd.Env = append(os.Environ(),
 				"GOOS="+target.OS,
@@ -230,7 +236,7 @@ type d3dContext interface {
 				t.Fatalf("cross-compile %s failed: %v\n%s", target, err, out)
 			}
 
-			if target.OS != "ios" && target != abi.AndroidAMD64 {
+			if target.OS != "ios" && target.OS != "freebsd" && target != abi.AndroidAMD64 {
 				vet := exec.Command("go", "vet", ".")
 				vet.Dir = dir
 				vet.Env = append(os.Environ(),
@@ -284,8 +290,8 @@ type d3dContext interface {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Contains(linuxGo, []byte("//go:build linux && !android && (amd64 || arm64)")) {
-		t.Fatalf("c0_gen_linux.go should exclude android:\n%s", linuxGo[:min(len(linuxGo), 200)])
+	if !bytes.Contains(linuxGo, []byte("//go:build linux && !android && (amd64 || arm64 || riscv64 || loong64)")) {
+		t.Fatalf("c0_gen_linux.go should cover all 4 linux arches and exclude android:\n%s", linuxGo[:min(len(linuxGo), 220)])
 	}
 
 	// Verify fakecgo import is isolated to desktop Unix !cgo builds.
@@ -293,7 +299,7 @@ type d3dContext interface {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Contains(fakeCgo, []byte("//go:build !cgo && ((linux && !android) || (darwin && !ios))")) {
+	if !bytes.Contains(fakeCgo, []byte("//go:build !cgo && ((linux && !android) || (darwin && !ios) || freebsd || netbsd)")) {
 		t.Fatalf("c0_gen_fakecgo.go build tag mismatch:\n%s", fakeCgo)
 	}
 }
@@ -387,8 +393,8 @@ var (
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Contains(goBytes, []byte("//go:build (linux || darwin) && (amd64 || arm64)")) {
-		t.Fatalf("unexpected build tag in c0_gen.go:\n%s", goBytes[:min(len(goBytes), 200)])
+	if !bytes.Contains(goBytes, []byte("//go:build ((linux || darwin) && (amd64 || arm64)) || (linux && !android && (riscv64 || loong64))")) {
+		t.Fatalf("unexpected build tag in c0_gen.go:\n%s", goBytes[:min(len(goBytes), 240)])
 	}
 	if bytes.Contains(goBytes, []byte("type _c0_")) || bytes.Contains(goBytes, []byte("var _c0_s")) {
 		t.Fatalf("unexpected local frame/stub in pure c0/rt Go output:\n%s", goBytes)
@@ -441,6 +447,8 @@ func TestFormatBuildTagMatchesExactTargets(t *testing.T) {
 		{abi.IOSAMD64, abi.IOSARM64},
 		abi.AllTargets,
 		{abi.LinuxAMD64, abi.LinuxARM64, abi.AndroidAMD64, abi.AndroidARM64, abi.DarwinAMD64, abi.DarwinARM64},
+		{abi.LinuxAMD64, abi.LinuxARM64, abi.LinuxRISCV64, abi.LinuxLOONG64},
+		{abi.FreeBSDAMD64, abi.FreeBSDARM64, abi.NetBSDAMD64, abi.NetBSDARM64},
 		{abi.LinuxAMD64, abi.LinuxARM64, abi.AndroidARM64},
 		{abi.IOSARM64},
 	}

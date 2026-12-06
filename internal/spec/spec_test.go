@@ -268,13 +268,22 @@ func TestDiscoverMobileTargetsAndFilenameImplications(t *testing.T) {
 			name:     "linux includes android",
 			fileName: "posix_linux.go",
 			src:      "package p\nvar fn uintptr\n//c0:fn fn\nvar f func()\n",
-			want:     []abi.Target{abi.LinuxAMD64, abi.LinuxARM64, abi.AndroidAMD64, abi.AndroidARM64},
+			want: []abi.Target{
+				abi.LinuxAMD64, abi.LinuxARM64, abi.LinuxRISCV64, abi.LinuxLOONG64,
+				abi.AndroidAMD64, abi.AndroidARM64,
+			},
 		},
 		{
 			name:     "linux excludes android",
 			fileName: "desktop.go",
 			src:      "//go:build linux && !android\n\npackage p\nvar fn uintptr\n//c0:fn fn\nvar f func()\n",
-			want:     []abi.Target{abi.LinuxAMD64, abi.LinuxARM64},
+			want:     []abi.Target{abi.LinuxAMD64, abi.LinuxARM64, abi.LinuxRISCV64, abi.LinuxLOONG64},
+		},
+		{
+			name:     "freebsd and netbsd",
+			fileName: "bsd.go",
+			src:      "//go:build freebsd || netbsd\n\npackage p\nvar fn uintptr\n//c0:fn fn\nvar f func()\n",
+			want:     []abi.Target{abi.FreeBSDAMD64, abi.FreeBSDARM64, abi.NetBSDAMD64, abi.NetBSDARM64},
 		},
 		{
 			name:     "android filename only",
@@ -293,10 +302,12 @@ func TestDiscoverMobileTargetsAndFilenameImplications(t *testing.T) {
 			fileName: "posix.go",
 			src:      "//go:build unix\n\npackage p\nvar fn uintptr\n//c0:fn fn\nvar f func()\n",
 			want: []abi.Target{
-				abi.LinuxAMD64, abi.LinuxARM64,
+				abi.LinuxAMD64, abi.LinuxARM64, abi.LinuxRISCV64, abi.LinuxLOONG64,
 				abi.AndroidAMD64, abi.AndroidARM64,
 				abi.DarwinAMD64, abi.DarwinARM64,
 				abi.IOSAMD64, abi.IOSARM64,
+				abi.FreeBSDAMD64, abi.FreeBSDARM64,
+				abi.NetBSDAMD64, abi.NetBSDARM64,
 			},
 		},
 	}

@@ -28,8 +28,15 @@ const puregoSum = `github.com/ebitengine/purego v0.11.1 h1:2zpWRSQNVKN4eKsKO9eM1
 github.com/ebitengine/purego v0.11.1/go.mod h1:DCHPP08djqhNSoTfImcnHYQRZmd0qhakvrozqaEYhGQ=
 `
 
-func hostTarget(t *testing.T) abi.Target {
+func oracleTarget(t *testing.T) abi.Target {
 	t.Helper()
+	if raw := os.Getenv("C0_ORACLE_TARGET"); raw != "" {
+		tgt, err := abi.ParseTarget(raw)
+		if err != nil {
+			t.Fatalf("invalid C0_ORACLE_TARGET %q: %v", raw, err)
+		}
+		return tgt
+	}
 	tgt := abi.Target{OS: runtime.GOOS, Arch: runtime.GOARCH}
 	if err := tgt.Validate(); err != nil {
 		t.Skipf("host target %s not supported: %v", tgt, err)
@@ -37,15 +44,35 @@ func hostTarget(t *testing.T) abi.Target {
 	return tgt
 }
 
-func compileCSharedLib(t *testing.T, dir, cSrc string) string {
+func oracleTestCmd(dir string, tgt abi.Target, extraArgs ...string) *exec.Cmd {
+	args := []string{"test", "-v", "-count=1"}
+	if tgt.OS == "freebsd" {
+		args = append(args, "-gcflags=github.com/ebitengine/purego/internal/fakecgo=-std")
+	}
+	if execWrapper := os.Getenv("C0_ORACLE_EXEC"); execWrapper != "" {
+		args = append(args, "-exec="+execWrapper)
+	}
+	args = append(args, extraArgs...)
+	args = append(args, ".")
+	cmd := exec.Command("go", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS="+tgt.OS, "GOARCH="+tgt.Arch)
+	return cmd
+}
+
+func compileCSharedLib(t *testing.T, dir string, tgt abi.Target, cSrc string) string {
 	t.Helper()
-	cc, err := exec.LookPath("cc")
-	if err != nil {
-		cc, err = exec.LookPath("gcc")
+	cc := os.Getenv("C0_ORACLE_CC")
+	if cc == "" {
+		var err error
+		cc, err = exec.LookPath("cc")
 		if err != nil {
-			cc, err = exec.LookPath("clang")
+			cc, err = exec.LookPath("gcc")
 			if err != nil {
-				t.Skip("no C compiler (cc/gcc/clang) in PATH")
+				cc, err = exec.LookPath("clang")
+				if err != nil {
+					t.Skip("no C compiler (cc/gcc/clang) in PATH")
+				}
 			}
 		}
 	}
@@ -57,7 +84,7 @@ func compileCSharedLib(t *testing.T, dir, cSrc string) string {
 		soPath string
 		args   []string
 	)
-	if runtime.GOOS == "darwin" {
+	if tgt.OS == "darwin" {
 		soPath = filepath.Join(dir, "liboracle.dylib")
 		args = []string{"-O2", "-Wall", "-Wextra", "-Werror", "-dynamiclib", cPath, "-o", soPath}
 	} else {
@@ -71,11 +98,15 @@ func compileCSharedLib(t *testing.T, dir, cSrc string) string {
 	return soPath
 }
 
+func isUnixOracleOS(goos string) bool {
+	return goos == "linux" || goos == "darwin" || goos == "freebsd" || goos == "netbsd"
+}
+
 func TestOracleCallsCallbacksAndBenchmarks(t *testing.T) {
-	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
-		t.Skipf("Unix C oracle skipped on %s/%s", runtime.GOOS, runtime.GOARCH)
+	tgt := oracleTarget(t)
+	if !isUnixOracleOS(tgt.OS) {
+		t.Skipf("Unix C oracle skipped on %s", tgt)
 	}
-	tgt := hostTarget(t)
 	dir := t.TempDir()
 
 	cSrc := `#include <stdint.h>
@@ -216,7 +247,7 @@ int32_t fail_with_errno(int32_t code) {
 }
 int *get_errno_ptr(void) { return &errno; }
 `
-	soPath := compileCSharedLib(t, dir, cSrc)
+	soPath := compileCSharedLib(t, dir, tgt, cSrc)
 
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(oracleGoMod(t)), 0o644); err != nil {
 		t.Fatal(err)
@@ -603,9 +634,11 @@ func BenchmarkComparePurego(b *testing.B) {
 		t.Fatalf("GenerateDir: %v", err)
 	}
 
-	cmd := exec.Command("go", "test", "-v", "-count=1", "-bench=.", "-benchtime=100ms", ".")
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+	var extra []string
+	if os.Getenv("C0_ORACLE_EXEC") == "" {
+		extra = []string{"-bench=.", "-benchtime=100ms"}
+	}
+	cmd := oracleTestCmd(dir, tgt, extra...)
 	out, err := cmd.CombinedOutput()
 	t.Logf("\n%s", out)
 	if err != nil {
@@ -617,10 +650,10 @@ func BenchmarkComparePurego(b *testing.B) {
 // floats, mixed 6B..48B structs, stack spilling, and sret returns), compiles C
 // with host gcc -O2, generates c0 stubs, and verifies bit-exact roundtrip.
 func TestOracleDifferentialFuzzer(t *testing.T) {
-	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
-		t.Skipf("Unix differential fuzzer skipped on %s/%s", runtime.GOOS, runtime.GOARCH)
+	tgt := oracleTarget(t)
+	if !isUnixOracleOS(tgt.OS) {
+		t.Skipf("Unix differential fuzzer skipped on %s", tgt)
 	}
-	tgt := hostTarget(t)
 	dir := t.TempDir()
 
 	type fuzzType struct {
@@ -864,7 +897,7 @@ func TestFuzz80Signatures(t *testing.T) {
 	specBuf.WriteString("}\n")
 	testBuf.WriteString("}\n")
 
-	soPath := compileCSharedLib(t, dir, cBuf.String())
+	soPath := compileCSharedLib(t, dir, tgt, cBuf.String())
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(oracleGoMod(t)), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -886,9 +919,7 @@ func TestFuzz80Signatures(t *testing.T) {
 		t.Fatalf("GenerateDir: %v", err)
 	}
 
-	cmd := exec.Command("go", "test", "-v", "-count=1", ".")
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+	cmd := oracleTestCmd(dir, tgt)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("differential fuzzer failed: %v\n%s", err, out)

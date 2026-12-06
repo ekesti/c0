@@ -111,6 +111,10 @@ func generateTargetBodies(pkg *spec.Package) (goBody, asmBody []byte, err error)
 			asmBody = emitAMD64Asm(pkg, cbPlans)
 		case pkg.Target.IsARM64():
 			asmBody = emitARM64Asm(pkg, cbPlans)
+		case pkg.Target.IsRISCV64():
+			asmBody = emitRISCV64Asm(pkg, cbPlans)
+		case pkg.Target.IsLOONG64():
+			asmBody = emitLOONG64Asm(pkg, cbPlans)
 		default:
 			return nil, nil, fmt.Errorf("unsupported arch %s", pkg.Target.Arch)
 		}
@@ -214,6 +218,10 @@ func emitTargetAsm(pt parsedTarget) ([]byte, error) {
 		return emitAMD64Asm(pt.pkg, pt.cbPlans), nil
 	case pt.target.IsARM64():
 		return emitARM64Asm(pt.pkg, pt.cbPlans), nil
+	case pt.target.IsRISCV64():
+		return emitRISCV64Asm(pt.pkg, pt.cbPlans), nil
+	case pt.target.IsLOONG64():
+		return emitLOONG64Asm(pt.pkg, pt.cbPlans), nil
 	default:
 		return nil, fmt.Errorf("unsupported arch %s", pt.target.Arch)
 	}
@@ -265,43 +273,38 @@ func GenerateDir(dir string, targets []abi.Target, opts Options) ([]string, erro
 		}
 	}
 
-	// Merge amd64+arm64 Go outputs within each OS when declarations match.
+	// Merge all architectures within each OS when declarations match.
 	var goEntries []targetBody
 	consumed := make([]bool, len(parsed))
 	for i, pt := range parsed {
 		if consumed[i] {
 			continue
 		}
-		partner := -1
-		for j := i + 1; j < len(parsed); j++ {
-			if !consumed[j] && parsed[j].target.OS == pt.target.OS && parsed[j].target.Arch != pt.target.Arch {
-				partner = j
-				break
-			}
-		}
-		if partner >= 0 && sameGoDecls(pt.pkg, parsed[partner].pkg) {
-			amd, arm := pt, parsed[partner]
-			if amd.target.IsARM64() {
-				amd, arm = arm, amd
-			}
-			goBody, err := emitGoBodyPair(amd.pkg, amd.callPlans, arm.pkg, arm.callPlans)
-			if err != nil {
-				return nil, fmt.Errorf("emit go (%s): %w", pt.target.OS, err)
-			}
-			goEntries = append(goEntries, targetBody{
-				targets: []abi.Target{pt.target, parsed[partner].target},
-				body:    goBody,
-			})
-			consumed[i] = true
-			consumed[partner] = true
-			continue
-		}
-		goBody, err := emitGoBody(pt.pkg, pt.callPlans)
-		if err != nil {
-			return nil, fmt.Errorf("emit go (%s): %w", pt.target, err)
-		}
-		goEntries = append(goEntries, targetBody{targets: []abi.Target{pt.target}, body: goBody})
+		group := []parsedTarget{pt}
 		consumed[i] = true
+		for j := i + 1; j < len(parsed); j++ {
+			if !consumed[j] && parsed[j].target.OS == pt.target.OS && sameGoDecls(pt.pkg, parsed[j].pkg) {
+				group = append(group, parsed[j])
+				consumed[j] = true
+			}
+		}
+		var (
+			goBody []byte
+			err    error
+		)
+		if len(group) == 1 {
+			goBody, err = emitGoBody(pt.pkg, pt.callPlans)
+		} else {
+			goBody, err = emitGoBodyGroup(group)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("emit go (%s): %w", pt.target.OS, err)
+		}
+		tgts := make([]abi.Target, len(group))
+		for k, g := range group {
+			tgts[k] = g.target
+		}
+		goEntries = append(goEntries, targetBody{targets: tgts, body: goBody})
 	}
 
 	goFiles, err := mergeTargetFiles(prefix, ".go", goEntries, true)
