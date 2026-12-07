@@ -40,7 +40,11 @@ func emitUnixRISCV64CBStub(b *bytes.Buffer, cb spec.CallbackSpec, plan *abi.Call
 	savedRAOff := savedSretOff + 8
 	cbStack := alignUp64(savedRAOff+8, 16)
 
-	emitAsmHeader(b, abi0, sym, "NOSPLIT|NOFRAME", "$0")
+	// Omit NOSPLIT (matching purego/sys_unix_riscv64.s): on riscv64, NOFRAME+$0
+	// emits zero stack-split prologue, and C callbacks run on the C thread stack
+	// so large cbFrames must not be counted against Go's 800B nosplit chain
+	// (crosscall2 alone uses 232B on riscv64).
+	emitAsmHeader(b, abi0, sym, "NOFRAME", "$0")
 	fmt.Fprintf(b, "\tADD $-%d, X2\n", cbStack)
 	fmt.Fprintf(b, "\tMOV X1, %d(X2)\n", savedRAOff)
 	if plan.Result.Mode == abi.RetIndirect {
