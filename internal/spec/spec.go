@@ -1,6 +1,6 @@
 package spec
 
-import "github.com/ekesti/c0/internal/abi"
+import "ekesti.dev/c0/internal/abi"
 
 // Package is the parsed c0 specification for one Go package on one target.
 type Package struct {

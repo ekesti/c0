@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ekesti/c0/internal/abi"
-	"github.com/ekesti/c0/internal/emit"
+	"ekesti.dev/c0/internal/abi"
+	"ekesti.dev/c0/internal/emit"
 )
 
 func oracleGoMod(t *testing.T) string {
@@ -21,7 +21,7 @@ func oracleGoMod(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return "module example.com/c0oracle\n\ngo 1.27.3\n\nrequire (\n\tgithub.com/ebitengine/purego v0.11.1\n\tgithub.com/ekesti/c0 v0.0.0\n)\n\nreplace github.com/ekesti/c0 => " + filepath.ToSlash(repoRoot) + "\n"
+	return "module example.com/c0oracle\n\ngo 1.27.3\n\nrequire (\n\tgithub.com/ebitengine/purego v0.11.1\n\tekesti.dev/c0 v0.0.0\n)\n\nreplace ekesti.dev/c0 => " + filepath.ToSlash(repoRoot) + "\n"
 }
 
 const puregoSum = `github.com/ebitengine/purego v0.11.1 h1:2zpWRSQNVKN4eKsKO9eM1ILDgWfYMY9GwqRmK6XeQ/0=

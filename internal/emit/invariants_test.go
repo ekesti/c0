@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ekesti/c0/internal/abi"
+	"ekesti.dev/c0/internal/abi"
 )
 
 // TestAssemblyInvariantsAndCLI verifies strict register-safety invariants across
@@ -90,7 +90,7 @@ func uiaSetValueImpl(this uintptr, value float64) uintptr                { retur
 	if err != nil {
 		t.Fatal(err)
 	}
-	mod := "module example.com/etchpat\n\ngo 1.27.3\n\nrequire (\n\tgithub.com/ebitengine/purego v0.11.1\n\tgithub.com/ekesti/c0 v0.0.0\n)\n\nreplace github.com/ekesti/c0 => " + filepath.ToSlash(repoRoot) + "\n"
+	mod := "module example.com/etchpat\n\ngo 1.27.3\n\nrequire (\n\tgithub.com/ebitengine/purego v0.11.1\n\tekesti.dev/c0 v0.0.0\n)\n\nreplace ekesti.dev/c0 => " + filepath.ToSlash(repoRoot) + "\n"
 	const sum = "github.com/ebitengine/purego v0.11.1 h1:2zpWRSQNVKN4eKsKO9eM1ILDgWfYMY9GwqRmK6XeQ/0=\ngithub.com/ebitengine/purego v0.11.1/go.mod h1:DCHPP08djqhNSoTfImcnHYQRZmd0qhakvrozqaEYhGQ=\n"
 
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(mod), 0o644); err != nil {
@@ -107,7 +107,7 @@ func uiaSetValueImpl(this uintptr, value float64) uintptr                { retur
 	}
 
 	// Exercise the actual CLI binary (`go run ./cmd/c0`).
-	cliCmd := exec.Command("go", "run", "github.com/ekesti/c0/cmd/c0", "-v", dir)
+	cliCmd := exec.Command("go", "run", "ekesti.dev/c0/cmd/c0", "-v", dir)
 	cliCmd.Dir = filepath.Join("..", "..")
 	if out, err := cliCmd.CombinedOutput(); err != nil {
 		t.Fatalf("cmd/c0 failed: %v\n%s", err, out)

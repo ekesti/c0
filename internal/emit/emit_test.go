@@ -9,7 +9,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/ekesti/c0/internal/abi"
+	"ekesti.dev/c0/internal/abi"
 )
 
 func TestGenerateAndCrossCompileAllTargets(t *testing.T) {
@@ -21,7 +21,7 @@ func TestGenerateAndCrossCompileAllTargets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	goMod := "module example.com/c0test\n\ngo 1.27.3\n\nrequire (\n\tgithub.com/ebitengine/purego v0.11.1\n\tgithub.com/ekesti/c0 v0.0.0\n)\n\nreplace github.com/ekesti/c0 => " + filepath.ToSlash(repoRoot) + "\n"
+	goMod := "module example.com/c0test\n\ngo 1.27.3\n\nrequire (\n\tgithub.com/ebitengine/purego v0.11.1\n\tekesti.dev/c0 v0.0.0\n)\n\nreplace ekesti.dev/c0 => " + filepath.ToSlash(repoRoot) + "\n"
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -493,7 +493,7 @@ func TestCodegenRegressions(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeMod := func(dir string) {
-		mod := "module example.com/c0reg\n\ngo 1.27.3\n\nrequire (\n\tgithub.com/ebitengine/purego v0.11.1\n\tgithub.com/ekesti/c0 v0.0.0\n)\n\nreplace github.com/ekesti/c0 => " + filepath.ToSlash(repoRoot) + "\n"
+		mod := "module example.com/c0reg\n\ngo 1.27.3\n\nrequire (\n\tgithub.com/ebitengine/purego v0.11.1\n\tekesti.dev/c0 v0.0.0\n)\n\nreplace ekesti.dev/c0 => " + filepath.ToSlash(repoRoot) + "\n"
 		const sum = "github.com/ebitengine/purego v0.11.1 h1:2zpWRSQNVKN4eKsKO9eM1ILDgWfYMY9GwqRmK6XeQ/0=\ngithub.com/ebitengine/purego v0.11.1/go.mod h1:DCHPP08djqhNSoTfImcnHYQRZmd0qhakvrozqaEYhGQ=\n"
 		if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(mod), 0o644); err != nil {
 			t.Fatal(err)
@@ -653,7 +653,7 @@ func main() { fmt.Println(MyCBAddr()) }
 		if err != nil {
 			t.Fatalf("read %s: %v", goFile, err)
 		}
-		if !bytes.Contains(goBytes, []byte(`_ "github.com/ekesti/c0/rt"`)) {
+		if !bytes.Contains(goBytes, []byte(`_ "ekesti.dev/c0/rt"`)) {
 			t.Fatalf("expected callback-only Unix file to blank-import c0/rt:\n%s", goBytes)
 		}
 		if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {

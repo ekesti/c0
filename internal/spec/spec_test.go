@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/ekesti/c0/internal/abi"
+	"ekesti.dev/c0/internal/abi"
 )
 
 func TestParseDirectives(t *testing.T) {

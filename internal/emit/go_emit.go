@@ -6,8 +6,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/ekesti/c0/internal/abi"
-	"github.com/ekesti/c0/internal/spec"
+	"ekesti.dev/c0/internal/abi"
+	"ekesti.dev/c0/internal/spec"
 )
 
 type emitNeeds struct {
@@ -177,9 +177,9 @@ func emitGoBodyGroup(group []parsedTarget) ([]byte, error) {
 	}
 
 	if hasCalls {
-		imports["github.com/ekesti/c0/rt"] = "c0rt"
+		imports["ekesti.dev/c0/rt"] = "c0rt"
 	} else if hasUnixCB {
-		imports["github.com/ekesti/c0/rt"] = "_"
+		imports["ekesti.dev/c0/rt"] = "_"
 	}
 	if hasUnixCB || hasWinGeneralCB {
 		imports["structs"] = ""

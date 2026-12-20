@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ekesti/c0/internal/abi"
+	"ekesti.dev/c0/internal/abi"
 )
 
 // ParsePackage parses and type-checks all //c0: declarations in dir for target.

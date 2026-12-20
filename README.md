@@ -1,7 +1,7 @@
 ### c0
 
 [![CI](https://github.com/ekesti/c0/actions/workflows/ci.yml/badge.svg)](https://github.com/ekesti/c0/actions/workflows/ci.yml)
-[![Go Reference](https://pkg.go.dev/badge/github.com/ekesti/c0.svg)](https://pkg.go.dev/github.com/ekesti/c0)
+[![Go Reference](https://pkg.go.dev/badge/ekesti.dev/c0.svg)](https://pkg.go.dev/ekesti.dev/c0)
 
 Compile-time ABI stub and callback generator for Go (`CGO_ENABLED=0` on desktop, plus `CGO_ENABLED=1` mobile builds on Android and iOS).
 
@@ -18,7 +18,7 @@ Calling native libraries under `CGO_ENABLED=0` usually pairs with [`purego`](htt
 #### Usage
 
 ```sh
-go install github.com/ekesti/c0/cmd/c0@latest
+go install ekesti.dev/c0/cmd/c0@latest
 ```
 
 Add `//go:generate c0` to a package (optional flags: `-targets os/arch,...`, `-prefix c0_gen`, `-v`) and annotate declarations:

@@ -14,7 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/ekesti/c0/internal/abi"
+	"ekesti.dev/c0/internal/abi"
 )
 
 var (

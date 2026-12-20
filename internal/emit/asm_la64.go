@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"fmt"
 
-	"github.com/ekesti/c0/internal/abi"
-	"github.com/ekesti/c0/internal/spec"
+	"ekesti.dev/c0/internal/abi"
+	"ekesti.dev/c0/internal/spec"
 )
 
 func emitLOONG64Asm(pkg *spec.Package, cbPlans []*abi.CallbackPlan) []byte {

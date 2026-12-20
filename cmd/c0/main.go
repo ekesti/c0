@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/ekesti/c0/internal/abi"
-	"github.com/ekesti/c0/internal/emit"
+	"ekesti.dev/c0/internal/abi"
+	"ekesti.dev/c0/internal/emit"
 )
 
 func main() {

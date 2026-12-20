@@ -7,8 +7,8 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/ekesti/c0/internal/abi"
-	"github.com/ekesti/c0/internal/emit"
+	"ekesti.dev/c0/internal/abi"
+	"ekesti.dev/c0/internal/emit"
 )
 
 // TestOracleWin64Live builds a real GOOS=windows GOARCH=amd64 CGO_ENABLED=0
@@ -35,7 +35,7 @@ func TestOracleWin64UnderWine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	winMod := "module example.com/c0win\n\ngo 1.27.3\n\nrequire github.com/ekesti/c0 v0.0.0\n\nreplace github.com/ekesti/c0 => " + filepath.ToSlash(repoRoot) + "\n"
+	winMod := "module example.com/c0win\n\ngo 1.27.3\n\nrequire ekesti.dev/c0 v0.0.0\n\nreplace ekesti.dev/c0 => " + filepath.ToSlash(repoRoot) + "\n"
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(winMod), 0o644); err != nil {
 		t.Fatal(err)
 	}
