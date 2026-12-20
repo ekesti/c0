@@ -1,9 +1,10 @@
 ### c0
 
+[![Docs](https://img.shields.io/badge/docs-c0.ekesti.dev-58a6ff)](https://c0.ekesti.dev)
 [![CI](https://github.com/ekesti/c0/actions/workflows/ci.yml/badge.svg)](https://github.com/ekesti/c0/actions/workflows/ci.yml)
 [![Go Reference](https://pkg.go.dev/badge/ekesti.dev/c0.svg)](https://pkg.go.dev/ekesti.dev/c0)
 
-Compile-time ABI stub and callback generator for Go (`CGO_ENABLED=0` on desktop, plus `CGO_ENABLED=1` mobile builds on Android and iOS).
+Compile-time ABI stub and callback generator for Go (`CGO_ENABLED=0` on desktop, plus `CGO_ENABLED=1` mobile builds on Android and iOS). Read the full documentation at [c0.ekesti.dev](https://c0.ekesti.dev).
 
 `c0` reads `//c0:` directives on Go `var` and `type` declarations and generates target-specific Go wrappers and Plan 9 assembly (`.s`) for C, Apple Objective-C (`objc_msgSend` / `objc_msgSend_stret` on macOS and iOS), and Windows COM across `linux` (`amd64`, `arm64`, `riscv64`, `loong64`), `freebsd` (`amd64`, `arm64`), `netbsd` (`amd64`, `arm64`), `darwin` (`amd64`, `arm64`), `windows` (`amd64`, `arm64`), `android` (`amd64`, `arm64`), and `ios` (`amd64`, `arm64`).
 

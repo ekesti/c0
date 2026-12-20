@@ -1,0 +1,62 @@
+prophecy = 1
+
+[site]
+id = "c0-docs"
+origin = "https://c0.ekesti.dev"
+title = "c0"
+description = "Compile-time ABI stub and callback generator for CGO_ENABLED=0 Go."
+preset = "docs"
+
+[i18n]
+default = "en"
+locales = ["en"]
+
+[[nav]]
+to = "/overview"
+label = "Overview"
+
+[[nav]]
+to = "/guides/getting-started"
+label = "Guides"
+
+[[nav]]
+to = "/guides/directives"
+label = "Directives"
+
+[repo]
+url = "https://github.com/ekesti/c0"
+branch = "main"
+dir = "docs"
+
+[theme]
+accent = "#58a6ff"
+scheme = "auto"
+
+[footer]
+note = "Copyright © 2026 Ekesti Labs · MIT"
+
+[[footer.groups]]
+title = "Start"
+links = [
+  { label = "Overview", to = "/overview" },
+  { label = "Getting Started", to = "/guides/getting-started" },
+  { label = "Directives", to = "/guides/directives" },
+]
+
+[[footer.groups]]
+title = "Architecture"
+links = [
+  { label = "ABIs and Platforms", to = "/guides/abi-and-platforms" },
+  { label = "Callbacks", to = "/guides/callbacks-and-leafs" },
+  { label = "Reentrancy", to = "/guides/reentrancy-and-runtime" },
+]
+
+[[footer.groups]]
+title = "Links"
+links = [
+  { label = "GitHub", to = "https://github.com/ekesti/c0" },
+  { label = "Go Reference", to = "https://pkg.go.dev/ekesti.dev/c0" },
+]
+
+[build]
+adapter = "vercel"

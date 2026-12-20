@@ -27,6 +27,7 @@
               golangci-lint
               gopls
               nixpkgs-fmt
+              bun
             ];
 
             GOTOOLCHAIN = "go1.27.3+auto";
