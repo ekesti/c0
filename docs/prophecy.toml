@@ -59,4 +59,4 @@ links = [
 ]
 
 [build]
-adapter = "vercel"
+adapter = "static"
