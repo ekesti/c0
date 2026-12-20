@@ -6,6 +6,8 @@
 
 Compile-time ABI stub and callback generator for Go (`CGO_ENABLED=0` on desktop, plus `CGO_ENABLED=1` builds on Android and iOS).
 
+[Documentation](https://c0.ekesti.dev) · [Go Reference](https://pkg.go.dev/ekesti.dev/c0)
+
 `c0` reads `//c0:` directives on Go declarations and generates target-specific Go wrappers and Plan 9 assembly (`.s`) for C, Apple Objective-C (`objc_msgSend` / `objc_msgSend_stret`), and Windows COM across 16 OS/arch targets with zero reflection and zero per-call allocations. It complements [`purego`](https://github.com/ebitengine/purego) for dynamic loading while handling full by-value structs, HFAs, float/struct callbacks, and COM/ObjC calling conventions.
 
 #### Quick Start
@@ -35,13 +37,6 @@ type d3d11Context interface {
 //c0:callback conv=c target=myCBImpl
 type myCB func(a int32, b float64) float64
 ```
-
-#### Documentation
-
-Full guides and reference live at [c0.ekesti.dev](https://c0.ekesti.dev):
-
-- [Getting Started](https://c0.ekesti.dev/guides/getting-started) · [Directives](https://c0.ekesti.dev/guides/directives) · [ABIs and Platforms](https://c0.ekesti.dev/guides/abi-and-platforms)
-- [Callbacks and Leaf Stubs](https://c0.ekesti.dev/guides/callbacks-and-leafs) · [Reentrancy and Runtime](https://c0.ekesti.dev/guides/reentrancy-and-runtime)
 
 ### License
 
