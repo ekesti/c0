@@ -64,6 +64,16 @@ Inside an `interface` or `var (...)` block, individual items also accept `//c0:f
 
 By default calls use `reenter` (pooled heap frame, safe when C synchronously calls back into Go); mark a call `noreenter` only when the callee cannot re-enter Go on the same goroutine.
 
+#### Documentation
+
+Full guides live at [c0.ekesti.dev](https://c0.ekesti.dev):
+
+- [Getting Started](https://c0.ekesti.dev/guides/getting-started): installing `cmd/c0`, loading symbols with `purego`, and generating stubs
+- [Directives](https://c0.ekesti.dev/guides/directives): `//c0:c`, `//c0:fn`, `//c0:objc`, `//c0:com`, `//c0:callback`, and per-item modifiers
+- [ABIs and Platforms](https://c0.ekesti.dev/guides/abi-and-platforms): 16 targets across SysV AMD64, AAPCS64, Win64 COM, and LP64D
+- [Callbacks](https://c0.ekesti.dev/guides/callbacks-and-leafs): C-to-Go callbacks and zero-runtime leaf getters
+- [Reentrancy](https://c0.ekesti.dev/guides/reentrancy-and-runtime): `reenter` vs `noreenter`, pointer liveness, and `c0/rt`
+
 ### License
 
 [MIT](LICENSE). Made by [Ray](https://github.com/so1ve) & [Ekesti Labs](https://github.com/ekesti) with ♥️
