@@ -16,37 +16,29 @@ actions = [
 ]
 +++
 
-::blueprint
-+++
-label = "c0's layers from Go declarations down to native C, Objective-C, and Windows COM entrypoints, lowered at go generate time into Plan 9 assembly and c0/rt transitions."
-grid = [34, 22]
-projection = "iso"
-origin = [10, 14]
-parts = [
-  { id = "native", at = [0, 0], size = [8, 8], z = 0, label = "C / ObjC / COM", fill = "solid" },
-  { id = "rt", at = [0, 0], size = [8, 8], z = 3, label = "c0/rt + cgocall", fill = "hatch" },
-  { id = "asm", at = [0, 0], size = [8, 8], z = 6, label = "Plan 9 .s stubs", accent = true },
-  { id = "gen", at = [0, 0], size = [8, 8], z = 9, label = "Go wrappers", fill = "grid" },
-  { id = "decl", at = [0, 0], size = [8, 8], z = 12, label = "//c0: directives" },
-]
-wires = [
-  { from = "decl", to = "gen", at = [4, 4], style = "signal" },
-  { from = "gen", to = "asm", at = [4, 4], style = "signal" },
-  { from = "asm", to = "rt", at = [4, 4], style = "signal" },
-  { from = "rt", to = "native", at = [4, 4], style = "signal" },
-]
-notes = [
-  { to = "decl", at = [20, 4], text = "Ordinary Go vars and interfaces" },
-  { to = "gen", at = [20, 7], text = "Typed frames, KeepAlive, zero reflect" },
-  { to = "asm", at = [20, 10], text = "Per-target register and sret lowering" },
-  { to = "rt", at = [20, 13], text = "purego fakecgo or runtime/cgo" },
-  { to = "native", at = [20, 16], text = "16 OS/arch targets" },
-]
-dims = [
-  { from = [0.8, 4], to = [0.8, 17], label = "lowered at go generate", offset = 0 },
-]
-+++
-::
+```lineform
+title "c0 Compile-Time ABI Stack"
+projection iso
+
+stack dz=2.2 {
+  plate native "Native Entrypoints" {
+    abi: store "C / ObjC / COM" fill=solid detail="16 OS and architecture targets"
+  }
+  plate runtime "Runtime Bridge" {
+    rt: box "c0/rt + cgocall" fill=hatch detail="purego fakecgo or runtime/cgo transitions"
+  }
+  plate stubs "Generated Assembly" {
+    asm: box "Plan 9 .s Stubs" accent detail="Per-target register, HFA, and sret lowering"
+  }
+  plate go "Go Package" {
+    decl: box "//c0: Directives & Wrappers" fill=grid detail="Typed frames, KeepAlive, zero reflect"
+  }
+}
+
+go.decl -> stubs.asm "go generate" style=signal
+stubs.asm -> runtime.rt "ABI frame" style=signal
+runtime.rt -> native.abi "direct call" style=signal
+```
 
 ::::
 
@@ -105,33 +97,38 @@ title = "16 targets across\nfour ABI families"
 lead = "One shared HostLayout declaration lowers across SysV AMD64, AAPCS64 (including Darwin stack packing), Win64 C/COM, and LP64D, with reenter pooled frames by default and opt-in noreenter stack frames."
 +++
 
-::blueprint
-+++
-label = "One Go declaration lowers across four ABI families covering 16 OS and architecture targets: SysV AMD64, AAPCS64, Win64, and LP64D."
-grid = [56, 17]
-parts = [
-  { id = "spec", at = [0.5, 5.5], size = [10.5, 5.5], label = "One Go spec", note = "shared HostLayout", accent = true },
-  { id = "sysv", at = [16, 1.0], size = [15, 3.2], label = "SysV AMD64", note = "6 GP · 8 XMM · sret DI" },
-  { id = "aapcs", at = [16, 5.0], size = [15, 3.2], label = "AAPCS64", note = "8 GP · 8 FP · HFA · R8" },
-  { id = "win64", at = [16, 9.0], size = [15, 3.2], label = "Win64 AMD64", note = "4 slots · shadow · DX COM" },
-  { id = "lp64d", at = [16, 13.0], size = [15, 3.2], label = "LP64D", note = "8 GP · 8 FP · 16B pairs" },
-  { id = "t1", at = [35, 1.0], size = [20.5, 3.2], label = "linux · darwin · freebsd · netbsd", note = "amd64 + android/ios amd64" },
-  { id = "t2", at = [35, 5.0], size = [20.5, 3.2], label = "linux · darwin · win · bsd", note = "arm64 + android/ios arm64" },
-  { id = "t3", at = [35, 9.0], size = [20.5, 3.2], label = "windows/amd64", note = "C + COM vtable dispatch" },
-  { id = "t4", at = [35, 13.0], size = [20.5, 3.2], label = "linux/riscv64 · linux/loong64", note = "native 64-bit Unix ABI", fill = "hatch" },
-]
-wires = [
-  { from = "spec.e", to = "sysv.w", style = "signal" },
-  { from = "spec.e", to = "aapcs.w", style = "signal" },
-  { from = "spec.e", to = "win64.w", style = "signal" },
-  { from = "spec.e", to = "lp64d.w", style = "signal" },
-  { from = "sysv.e", to = "t1.w" },
-  { from = "aapcs.e", to = "t2.w" },
-  { from = "win64.e", to = "t3.w" },
-  { from = "lp64d.e", to = "t4.w" },
-]
-+++
-::
+```lineform
+title "Four ABI Families Covering 16 Targets"
+
+row gap=2 align=center {
+  spec: box "One Go Spec" accent detail="Shared structs.HostLayout declaration lowered at go generate"
+  group abis "ABI Families" badge="4 ABIS" {
+    col gap=1 align=stretch {
+      sysv: box "SysV AMD64" color=blue detail="6 GP, 8 XMM, sret in RDI"
+      aapcs: box "AAPCS64" color=cyan detail="8 GP, 8 FP, HFA, sret in X8, Darwin stack packing"
+      win64: box "Win64 AMD64" color=yellow detail="4 slots, shadow space, RDX COM sret"
+      lp64d: box "LP64D" color=green detail="8 GP, 8 FP, 16-byte register pairs"
+    }
+  }
+  group targets "OS / Arch Targets" badge="16 TARGETS" {
+    col gap=1 align=stretch {
+      t1: box "linux, darwin, freebsd, netbsd (amd64)" detail="Includes android/amd64 and ios/amd64"
+      t2: box "linux, darwin, windows, bsd (arm64)" detail="Includes android/arm64 and ios/arm64"
+      t3: box "windows/amd64" detail="C functions and COM vtable dispatch"
+      t4: box "linux/riscv64, linux/loong64" fill=hatch detail="Native 64-bit Unix ABI"
+    }
+  }
+}
+
+spec -> abis.sysv style=signal
+spec -> abis.aapcs style=signal
+spec -> abis.win64 style=signal
+spec -> abis.lp64d style=signal
+abis.sysv -> targets.t1
+abis.aapcs -> targets.t2
+abis.win64 -> targets.t3
+abis.lp64d -> targets.t4
+```
 
 ::::
 

@@ -1,4 +1,4 @@
-### c0
+## c0
 
 [![Docs](https://img.shields.io/badge/docs-c0.ekesti.dev-58a6ff)](https://c0.ekesti.dev)
 [![CI](https://github.com/ekesti/c0/actions/workflows/ci.yml/badge.svg)](https://github.com/ekesti/c0/actions/workflows/ci.yml)
@@ -8,7 +8,7 @@ Compile-time ABI stub and callback generator for Go (`CGO_ENABLED=0` on desktop,
 
 `c0` reads `//c0:` directives on Go declarations and generates target-specific Go wrappers and Plan 9 assembly (`.s`) for C, Apple Objective-C (`objc_msgSend` / `objc_msgSend_stret`), and Windows COM across 16 OS/arch targets with zero reflection and zero per-call allocations. It complements [`purego`](https://github.com/ebitengine/purego) for dynamic loading while handling full by-value structs, HFAs, float/struct callbacks, and COM/ObjC calling conventions.
 
-#### Quick Start
+### Quick Start
 
 ```sh
 go install ekesti.dev/c0/cmd/c0@latest
@@ -36,10 +36,12 @@ type d3d11Context interface {
 type myCB func(a int32, b float64) float64
 ```
 
-#### Links
+### Links
 
 - [Documentation](https://c0.ekesti.dev)
 
 ### License
 
-[MIT](LICENSE). Made by [Ray](https://github.com/so1ve) & [Ekesti Labs](https://github.com/ekesti) with ♥️
+Copyright © 2026 [Ray](https://github.com/so1ve) ([Ekesti Labs](https://github.com/ekesti))
+
+`c0` is licensed under the [MIT License](LICENSE).
