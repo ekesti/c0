@@ -131,9 +131,19 @@ exec_regs:
 	MOVQ 40(R11), R9
 	TESTQ $1, 8(R11)
 	JNZ exec_com
+	MOVQ 144(R11), R10
+	TESTQ R10, R10
+	JZ exec_c_fn
+	MOVQ R10, CX
+exec_c_fn:
 	MOVQ 0(R11), R10
 	JMP exec_call
 exec_com:
+	MOVQ 144(R11), R10
+	TESTQ R10, R10
+	JZ exec_com_vtb
+	MOVQ R10, DX
+exec_com_vtb:
 	MOVQ 16(R11), R10
 	MOVQ (R10), R10
 	ADDQ 0(R11), R10

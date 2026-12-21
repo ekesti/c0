@@ -154,6 +154,10 @@ exec_regs:
 	MOVD 72(R9), R7
 	MOVD 8(R9), R10
 	TBZ $0, R10, exec_fn
+	MOVD 144(R9), R11
+	CBZ R11, exec_com_vtb
+	MOVD R11, R1
+exec_com_vtb:
 	MOVD 16(R9), R10
 	MOVD (R10), R10
 	MOVD 0(R9), R11

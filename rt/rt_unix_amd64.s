@@ -110,6 +110,11 @@ exec_regs:
 	MOVQ 128(R11), X6
 	MOVQ 136(R11), X7
 	MOVQ 16(R11), DI
+	MOVQ 144(R11), AX
+	TESTQ AX, AX
+	JZ exec_nosret
+	MOVQ AX, DI
+exec_nosret:
 	MOVQ 24(R11), SI
 	MOVQ 32(R11), DX
 	MOVQ 40(R11), CX

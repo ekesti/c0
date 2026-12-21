@@ -89,60 +89,99 @@ func reenterGP10(v gp10Frame) uintptr {
 	return r
 }
 
-func GP0(fn uintptr) uintptr     { return callGP6(gp6Frame{fn: fn}) }
+var (
+	escapeSink  unsafe.Pointer
+	escapeNever bool
+)
+
+// Ptr converts a Go pointer to uintptr while marking the pointee (and any
+// pointers reachable from it) as escaping to the heap so Go stack growth
+// before or during an FFI call cannot relocate the object behind the raw
+// uintptr. Callers must still keep the pointer live (e.g. via runtime.KeepAlive)
+// until the FFI call returns.
+//
+//go:noinline
+func Ptr(p unsafe.Pointer) uintptr {
+	if escapeNever {
+		escapeSink = p
+	}
+	return uintptr(p)
+}
+
+func GP0(fn uintptr) uintptr { return callGP6(gp6Frame{fn: fn}) }
+
+//go:uintptrescapes
 func GP1(fn, a0 uintptr) uintptr { return callGP6(gp6Frame{fn: fn, a: [6]uintptr{a0}}) }
 
+//go:uintptrescapes
 func GP2(fn, a0, a1 uintptr) uintptr { return callGP6(gp6Frame{fn: fn, a: [6]uintptr{a0, a1}}) }
 
-func GP3(fn, a0, a1, a2 uintptr) uintptr { return callGP6(gp6Frame{fn: fn, a: [6]uintptr{a0, a1, a2}}) }
+//go:uintptrescapes
+func GP3(fn, a0, a1, a2 uintptr) uintptr {
+	return callGP6(gp6Frame{fn: fn, a: [6]uintptr{a0, a1, a2}})
+}
 
+//go:uintptrescapes
 func GP4(fn, a0, a1, a2, a3 uintptr) uintptr {
 	return callGP6(gp6Frame{fn: fn, a: [6]uintptr{a0, a1, a2, a3}})
 }
 
+//go:uintptrescapes
 func GP7(fn, a0, a1, a2, a3, a4, a5, a6 uintptr) uintptr {
 	return callGP10(gp10Frame{fn: fn, a: [10]uintptr{a0, a1, a2, a3, a4, a5, a6}})
 }
 
+//go:uintptrescapes
 func GP8(fn, a0, a1, a2, a3, a4, a5, a6, a7 uintptr) uintptr {
 	return callGP10(gp10Frame{fn: fn, a: [10]uintptr{a0, a1, a2, a3, a4, a5, a6, a7}})
 }
 
+//go:uintptrescapes
 func GP9(fn, a0, a1, a2, a3, a4, a5, a6, a7, a8 uintptr) uintptr {
 	return callGP10(gp10Frame{fn: fn, a: [10]uintptr{a0, a1, a2, a3, a4, a5, a6, a7, a8}})
 }
 
+//go:uintptrescapes
 func GP10(fn, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9 uintptr) uintptr {
 	return callGP10(gp10Frame{fn: fn, a: [10]uintptr{a0, a1, a2, a3, a4, a5, a6, a7, a8, a9}})
 }
 
-func ReenterGP0(fn uintptr) uintptr     { return reenterGP6(gp6Frame{fn: fn}) }
+func ReenterGP0(fn uintptr) uintptr { return reenterGP6(gp6Frame{fn: fn}) }
+
+//go:uintptrescapes
 func ReenterGP1(fn, a0 uintptr) uintptr { return reenterGP6(gp6Frame{fn: fn, a: [6]uintptr{a0}}) }
 
+//go:uintptrescapes
 func ReenterGP2(fn, a0, a1 uintptr) uintptr {
 	return reenterGP6(gp6Frame{fn: fn, a: [6]uintptr{a0, a1}})
 }
 
+//go:uintptrescapes
 func ReenterGP3(fn, a0, a1, a2 uintptr) uintptr {
 	return reenterGP6(gp6Frame{fn: fn, a: [6]uintptr{a0, a1, a2}})
 }
 
+//go:uintptrescapes
 func ReenterGP4(fn, a0, a1, a2, a3 uintptr) uintptr {
 	return reenterGP6(gp6Frame{fn: fn, a: [6]uintptr{a0, a1, a2, a3}})
 }
 
+//go:uintptrescapes
 func ReenterGP7(fn, a0, a1, a2, a3, a4, a5, a6 uintptr) uintptr {
 	return reenterGP10(gp10Frame{fn: fn, a: [10]uintptr{a0, a1, a2, a3, a4, a5, a6}})
 }
 
+//go:uintptrescapes
 func ReenterGP8(fn, a0, a1, a2, a3, a4, a5, a6, a7 uintptr) uintptr {
 	return reenterGP10(gp10Frame{fn: fn, a: [10]uintptr{a0, a1, a2, a3, a4, a5, a6, a7}})
 }
 
+//go:uintptrescapes
 func ReenterGP9(fn, a0, a1, a2, a3, a4, a5, a6, a7, a8 uintptr) uintptr {
 	return reenterGP10(gp10Frame{fn: fn, a: [10]uintptr{a0, a1, a2, a3, a4, a5, a6, a7, a8}})
 }
 
+//go:uintptrescapes
 func ReenterGP10(fn, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9 uintptr) uintptr {
 	return reenterGP10(gp10Frame{fn: fn, a: [10]uintptr{a0, a1, a2, a3, a4, a5, a6, a7, a8, a9}})
 }

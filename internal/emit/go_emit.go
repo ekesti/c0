@@ -471,7 +471,7 @@ func buildRegBankStmts(target abi.Target, c spec.CallSpec, rk regBankKind, fnVal
 		vals = append(vals, fnVal)
 		var keepAlives []string
 		for i, p := range c.Params {
-			v, ka := scalarToUintptrExpr(target, argExprs[i], p, needs)
+			v, ka := scalarToUintptrExpr(target, argExprs[i], p, false, needs)
 			vals = append(vals, v)
 			if ka != "" {
 				keepAlives = append(keepAlives, ka)
@@ -514,7 +514,7 @@ func buildRegBankStmts(target abi.Target, c spec.CallSpec, rk regBankKind, fnVal
 			if p.ABI.IsFloat() {
 				fpVals = append(fpVals, floatToUint64Expr(target, argExprs[i], p, true, needs))
 			} else {
-				v, ka := scalarToUintptrExpr(target, argExprs[i], p, needs)
+				v, ka := scalarToUintptrExpr(target, argExprs[i], p, true, needs)
 				gpVals = append(gpVals, v)
 				if ka != "" {
 					keepAlives = append(keepAlives, ka)
@@ -616,11 +616,7 @@ func emitExecStmts(b *bytes.Buffer, target abi.Target, c spec.CallSpec, plan *ab
 		if !c.NoReenter {
 			sretPtr = bufPtrExpr(sretBufOff)
 		}
-		if plan.Result.SRetReg == abi.RegA8 {
-			sretField = sretPtr
-		} else {
-			gpVals[gpRegIdx(target, plan.Result.SRetReg)] = fmt.Sprintf("uintptr(%s)", sretPtr)
-		}
+		sretField = sretPtr
 	}
 
 	stkOff := func(abiOff int64) int64 {
@@ -656,6 +652,8 @@ func emitExecStmts(b *bytes.Buffer, target abi.Target, c spec.CallSpec, plan *ab
 			}
 		} else if !p.ABI.IsScalar() && p.ABI.ContainsPointer() {
 			if c.NoReenter {
+				needs.unsafe = true
+				fmt.Fprintf(b, "%s_ = c0rt.Ptr(unsafe.Pointer(&%s))\n", ind, arg)
 				keepAlives = append(keepAlives, arg)
 			} else {
 				// Pinning &arg into the heap-resident HeapFrame forces arg (and any
@@ -668,6 +666,9 @@ func emitExecStmts(b *bytes.Buffer, target abi.Target, c spec.CallSpec, plan *ab
 			needs.unsafe = true
 			fmt.Fprintf(b, "%sc0rt.Copy(_c0_bp, %d, unsafe.Pointer(&%s), 0, %d)\n", ind, indirectOffs[i], arg, pl.CopySize)
 			ptrExpr := fmt.Sprintf("uintptr(%s)", bufPtrExpr(indirectOffs[i]))
+			if c.NoReenter {
+				ptrExpr = fmt.Sprintf("c0rt.Ptr(%s)", bufPtrExpr(indirectOffs[i]))
+			}
 			if !pl.PtrDest.OnStack {
 				gpVals[gpRegIdx(target, pl.PtrDest.Reg)] = ptrExpr
 			} else {
@@ -684,7 +685,7 @@ func emitExecStmts(b *bytes.Buffer, target abi.Target, c spec.CallSpec, plan *ab
 				} else if pl.Type.IsFloat() {
 					gpVals[gpRegIdx(target, pc.Reg)] = fmt.Sprintf("uintptr(%s)", floatToUint64Expr(target, arg, p, false, needs))
 				} else {
-					v, _ := scalarToUintptrExpr(target, arg, p, needs)
+					v, _ := scalarToUintptrExpr(target, arg, p, c.NoReenter, needs)
 					gpVals[gpRegIdx(target, pc.Reg)] = v
 				}
 			} else {
@@ -696,14 +697,14 @@ func emitExecStmts(b *bytes.Buffer, target abi.Target, c spec.CallSpec, plan *ab
 					if pl.Type.IsSignedSubWord() {
 						fmt.Fprintf(b, "%sc0rt.WriteU64(_c0_bp, %d, 4, uint64(uint32(int32(%s))))\n", ind, off, arg)
 					} else {
-						v, _ := scalarToUintptrExpr(target, arg, p, needs)
+						v, _ := scalarToUintptrExpr(target, arg, p, c.NoReenter, needs)
 						fmt.Fprintf(b, "%sc0rt.WriteU64(_c0_bp, %d, 4, uint64(%s))\n", ind, off, v)
 					}
 				case target.IsLP64D() && pc.SignExt:
-					v, _ := scalarToUintptrExpr(target, arg, p, needs)
+					v, _ := scalarToUintptrExpr(target, arg, p, c.NoReenter, needs)
 					fmt.Fprintf(b, "%sc0rt.WriteU64(_c0_bp, %d, 8, uint64(%s))\n", ind, off, v)
 				default:
-					v, _ := scalarToUintptrExpr(target, arg, p, needs)
+					v, _ := scalarToUintptrExpr(target, arg, p, c.NoReenter, needs)
 					fmt.Fprintf(b, "%sc0rt.WriteU64(_c0_bp, %d, %d, uint64(%s))\n", ind, off, pc.Size, v)
 				}
 			}
@@ -1035,7 +1036,7 @@ func isExactUintptrSig(c spec.CallSpec) bool {
 	return true
 }
 
-func scalarToUintptrExpr(target abi.Target, expr string, p spec.Param, needs *emitNeeds) (val, keepAlive string) {
+func scalarToUintptrExpr(target abi.Target, expr string, p spec.Param, escapePtr bool, needs *emitNeeds) (val, keepAlive string) {
 	switch p.ABI.Kind {
 	case abi.Bool:
 		if p.GoType == "bool" {
@@ -1050,6 +1051,13 @@ func scalarToUintptrExpr(target abi.Target, expr string, p spec.Param, needs *em
 		}
 		return fmt.Sprintf("uintptr(%s)", expr), ""
 	case abi.Pointer:
+		if escapePtr {
+			if p.GoType == "unsafe.Pointer" {
+				return fmt.Sprintf("c0rt.Ptr(%s)", expr), expr
+			}
+			needs.unsafe = true
+			return fmt.Sprintf("c0rt.Ptr(unsafe.Pointer(%s))", expr), expr
+		}
 		if p.GoType == "unsafe.Pointer" {
 			return fmt.Sprintf("uintptr(%s)", expr), expr
 		}

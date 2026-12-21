@@ -246,6 +246,13 @@ int32_t fail_with_errno(int32_t code) {
     return -1;
 }
 int *get_errno_ptr(void) { return &errno; }
+
+typedef void (*grow_cb_t)(int32_t depth);
+int32_t write_out_after_cb(grow_cb_t cb, int32_t depth, int32_t val, int32_t *out) {
+    if (cb) cb(depth);
+    *out = val;
+    return val + 1;
+}
 `
 	soPath := compileCSharedLib(t, dir, tgt, cSrc)
 
@@ -373,6 +380,9 @@ type RectCB func(r Rect4D, m MixedFloatInt, depth int32) Rect4D
 //c0:callback target=goManyCB
 type ManyCB func(a0, a1, a2, a3, a4, a5, a6, a7 int64, f0, f1, f2, f3, f4, f5, f6, f7, f8 float64) float64
 
+//c0:callback target=goGrowOnlyCB
+type GrowOnlyCB func(depth int32)
+
 //c0:leaf_getter field=Ascent
 type LeafAscent func(m *RunMetrics) float64
 
@@ -413,6 +423,10 @@ func goRectCB(r Rect4D, m MixedFloatInt, depth int32) Rect4D {
 func goManyCB(a0, a1, a2, a3, a4, a5, a6, a7 int64, f0, f1, f2, f3, f4, f5, f6, f7, f8 float64) float64 {
 	return float64(a0+a1+a2+a3+a4+a5+a6+a7) + f0 + f1 + f2 + f3 + f4 + f5 + f6 + f7 + f8
 }
+
+func goGrowOnlyCB(depth int32) {
+	_ = growStack(depth)
+}
 `
 	if err := os.WriteFile(filepath.Join(dir, "oracle.go"), []byte(specGo), 0o644); err != nil {
 		t.Fatal(err)
@@ -421,9 +435,12 @@ func goManyCB(a0, a1, a2, a3, a4, a5, a6, a7 int64, f0, f1, f2, f3, f4, f5, f6, 
 	testGo := fmt.Sprintf(`package c0oracle
 
 import (
+	"fmt"
 	"math"
 	"testing"
+	"unsafe"
 
+	c0rt "ekesti.dev/c0/rt"
 	"github.com/ebitengine/purego"
 )
 
@@ -529,6 +546,54 @@ func TestAllABIPaths(t *testing.T) {
 	gotLeaf := cInvokeLeafGetters(sym(t, h, "invoke_leaf_getters"), &metrics, LeafAscentAddr(), LeafDescentAddr(), LeafWidthAddr(), LeafDeallocAddr())
 	if gotLeaf != 12.5+32.5+875.0 {
 		t.Fatalf("invoke_leaf_getters = %%v, want 920", gotLeaf)
+	}
+
+	// Stack-growth pointer-escape regression tests:
+	// 1) Direct c0rt.ReenterGP4 with a stack-growing C->Go callback writing back to &local.
+	fnWriteOut := sym(t, h, "write_out_after_cb")
+	var cbOut int32
+	if got := int32(c0rt.ReenterGP4(fnWriteOut, GrowOnlyCBAddr(), 200, 777, uintptr(unsafe.Pointer(&cbOut)))); got != 778 || cbOut != 777 {
+		t.Fatalf("ReenterGP4 stack-growth out-param = (ret=%%d, out=%%d), want (778, 777)", got, cbOut)
+	}
+	// 2) Sweep fresh-goroutine stack depths to trigger stack splits right on cgocall entry
+	//    across direct c0rt.GP4, GPFP (cMixScalars), and noreenter RetIndirect (cRectTransform).
+	fnMixScalars := sym(t, h, "mix_scalars")
+	fnRectSRet := sym(t, h, "rect_transform")
+	errCh := make(chan error, 1)
+	for depth := 0; depth < 96; depth++ {
+		d := depth
+		go func() {
+			var recurse func(n int)
+			recurse = func(n int) {
+				var pad [24]byte
+				pad[0] = byte(n)
+				if n > 0 {
+					recurse(n - 1)
+					return
+				}
+				var gpOut int32
+				if got := int32(c0rt.GP4(fnWriteOut, 0, 0, uintptr(500+d)+uintptr(pad[0])*0, uintptr(unsafe.Pointer(&gpOut)))); got != int32(501+d) || gpOut != int32(500+d) {
+					errCh <- fmt.Errorf("GP4 depth %%d: got (%%d, %%d)", d, got, gpOut)
+					return
+				}
+				var mixOut int32
+				if got := cMixScalars(fnMixScalars, true, -5, 1000, int32(42+d), -99, 1.5, 2.25, &mixOut); got != float64(941.75+float64(d)) || mixOut != int32(142+d) {
+					errCh <- fmt.Errorf("GPFP depth %%d: got (%%v, %%d)", d, got, mixOut)
+					return
+				}
+				gotRect := cRectTransform(fnRectSRet, Rect4D{X: float64(d), Y: 2, W: 3, H: 4}, 10, 20)
+				wantRect := Rect4D{X: float64(d) + 10, Y: 22, W: 6, H: 12}
+				if gotRect != wantRect {
+					errCh <- fmt.Errorf("RetIndirect depth %%d: got %%+v, want %%+v", d, gotRect, wantRect)
+					return
+				}
+				errCh <- nil
+			}
+			recurse(d)
+		}()
+		if err := <-errCh; err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	// Zero-allocation gate for noreenter calls!

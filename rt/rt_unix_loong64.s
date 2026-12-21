@@ -117,6 +117,10 @@ exec_regs:
 	MOVD 128(R12), F6
 	MOVD 136(R12), F7
 	MOVV 16(R12), R4
+	MOVV 144(R12), R13
+	BEQ R13, R0, exec_nosret
+	MOVV R13, R4
+exec_nosret:
 	MOVV 24(R12), R5
 	MOVV 32(R12), R6
 	MOVV 40(R12), R7

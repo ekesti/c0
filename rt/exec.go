@@ -23,7 +23,7 @@ type Frame struct {
 	Flags   uintptr        // offset   8: FlagCOM | FlagErrno | FlagsXMM(n)
 	GP      [8]uintptr     // offset  16: SysV DI..R9 (0..5); Win64 CX..R9 (0..3); ARM64 R0..R7 (0..7)
 	FP      [8]uint64      // offset  80: SysV X0..X7 (0..7); Win64 X0..X3 (0..3); ARM64 F0..F7 (0..7)
-	SRet    unsafe.Pointer // offset 144: ARM64 R8 indirect return pointer
+	SRet    unsafe.Pointer // offset 144: indirect return pointer (SysV DI; Win64 CX/DX; ARM64 R8/R1; LP64D A0)
 	Stack   unsafe.Pointer // offset 152: outbound stack args buffer (8-byte multiple)
 	StackSz uintptr        // offset 160: outbound stack args byte length (0 if none)
 	Errno   uintptr        // offset 168: IN Unix errno fn ptr; OUT captured errno / LastError

@@ -145,13 +145,14 @@ func uiaSetValueImpl(this uintptr, value float64) uintptr                { retur
 	if regexp.MustCompile(`\b(BX|SI|DI|R12|R13|R14|R15)\b`).MatchString(winAsmStr) {
 		t.Fatalf("windows/amd64 call/thunk stubs must never clobber Win64 callee-saved regs:\n%s", winAsmStr)
 	}
-	// Verify Win64 COM sret-in-RDX (GP[1]) for getMetrics(self) d2dMetrics!
+	// Verify Win64 COM getMetrics passes sret via Frame.SRet (loaded into DX on amd64, R1 on arm64)
+	// so Go's stack copier keeps &_c0_ret valid across stack growth with zero heap allocation.
 	winGo, err := os.ReadFile(filepath.Join(dir, "c0_gen_windows.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(winGo), "GP: [8]uintptr{self, uintptr(unsafe.Pointer(&_c0_ret))}") {
-		t.Fatalf("windows/amd64 COM getMetrics should pass sret in GP[1] (DX):\n%s", winGo)
+	if !strings.Contains(string(winGo), "Flags: c0rt.FlagCOM, GP: [8]uintptr{self}, SRet: unsafe.Pointer(&_c0_ret)") {
+		t.Fatalf("windows COM getMetrics should pass sret via Frame.SRet:\n%s", winGo)
 	}
 
 	// 3. Win64 ARM64 invariants: UIA thunk preserves R27 & R30 and shifts R1 -> R3 before moving F0/F1!
@@ -265,4 +266,161 @@ func cbImpl(a int32, b float32) float32 { return float32(a) + b }
 			t.Fatalf("build lp64dpat (%s) failed: %v\n%s", tgt, err, out)
 		}
 	}
+}
+
+// TestPointerEscapeSafety verifies that Go's escape analysis moves every stack
+// local whose address crosses FFI as a uintptr to the heap (direct c0rt.GP* /
+// c0rt.COMGP*, GPFP, and noreenter Frame.Exec with pointer or pointer-bearing
+// struct params), while keeping noreenter RetIndirect (_c0_ret via Frame.SRet)
+// stack-allocated with zero heap escape.
+func TestPointerEscapeSafety(t *testing.T) {
+	dir := t.TempDir()
+	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mod := "module example.com/c0esc\n\ngo 1.27.3\n\nrequire (\n\tgithub.com/ebitengine/purego v0.11.1\n\tekesti.dev/c0 v0.0.0\n)\n\nreplace ekesti.dev/c0 => " + filepath.ToSlash(repoRoot) + "\n"
+	const sum = "github.com/ebitengine/purego v0.11.1 h1:2zpWRSQNVKN4eKsKO9eM1ILDgWfYMY9GwqRmK6XeQ/0=\ngithub.com/ebitengine/purego v0.11.1/go.mod h1:DCHPP08djqhNSoTfImcnHYQRZmd0qhakvrozqaEYhGQ=\n"
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(mod), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "go.sum"), []byte(sum), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	commonSrc := `package c0esc
+
+import (
+	"structs"
+	"unsafe"
+
+	c0rt "ekesti.dev/c0/rt"
+)
+
+type PtrBox struct {
+	_ structs.HostLayout
+	P *int32
+	N uintptr
+}
+
+type Big32 struct {
+	_          structs.HostLayout
+	A, B, C, D uint64
+}
+
+//c0:c noreenter
+type escAPI interface {
+	callGP(fn uintptr, out *int32) int32
+	callGPFP(fn uintptr, f float64, out *int32) float64
+	callExecPtr(fn uintptr, b Big32, out *int32) int32
+	callExecBox(fn uintptr, box PtrBox) int32
+	callSRet(fn uintptr, x uint64) Big32
+}
+
+func DirectGP(fn uintptr) int32 {
+	var directGPLocal int32
+	_ = c0rt.GP1(fn, uintptr(unsafe.Pointer(&directGPLocal)))
+	return directGPLocal
+}
+
+func DirectReenterGP(fn uintptr) int32 {
+	var directReenterLocal int32
+	_ = c0rt.ReenterGP1(fn, uintptr(unsafe.Pointer(&directReenterLocal)))
+	return directReenterLocal
+}
+
+func WrapperGP(fn uintptr) int32 {
+	var wrapGPLocal int32
+	_ = callGP(fn, &wrapGPLocal)
+	return wrapGPLocal
+}
+
+func WrapperGPFP(fn uintptr) int32 {
+	var wrapGPFPLocal int32
+	_ = callGPFP(fn, 1.5, &wrapGPFPLocal)
+	return wrapGPFPLocal
+}
+
+func WrapperExecPtr(fn uintptr) int32 {
+	var wrapExecPtrLocal int32
+	_ = callExecPtr(fn, Big32{A: 1}, &wrapExecPtrLocal)
+	return wrapExecPtrLocal
+}
+
+func WrapperExecBox(fn uintptr) int32 {
+	var wrapBoxInner int32
+	_ = callExecBox(fn, PtrBox{P: &wrapBoxInner, N: 1})
+	return wrapBoxInner
+}
+
+func WrapperSRet(fn uintptr) Big32 {
+	return callSRet(fn, 7)
+}
+`
+	winSrc := `//go:build windows
+
+package c0esc
+
+import (
+	"unsafe"
+
+	c0rt "ekesti.dev/c0/rt"
+)
+
+func DirectCOM(obj uintptr) int32 {
+	var directCOMLocal int32
+	_ = c0rt.COMGP2(8, obj, uintptr(unsafe.Pointer(&directCOMLocal)))
+	return directCOMLocal
+}
+
+func DirectReenterCOM(obj uintptr) int32 {
+	var directReenterCOMLocal int32
+	_ = c0rt.ReenterCOMGP2(8, obj, uintptr(unsafe.Pointer(&directReenterCOMLocal)))
+	return directReenterCOMLocal
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "esc.go"), []byte(commonSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "esc_windows.go"), []byte(winSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := GenerateDir(dir, []abi.Target{abi.LinuxAMD64, abi.WindowsAMD64}, Options{}); err != nil {
+		t.Fatalf("GenerateDir: %v", err)
+	}
+
+	checkTarget := func(tgt abi.Target, mustEscape []string, mustNotEscape []string) {
+		t.Helper()
+		cmd := exec.Command("go", "build", "-gcflags=-m", ".")
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GOOS="+tgt.OS, "GOARCH="+tgt.Arch, "CGO_ENABLED=0")
+		outBytes, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("go build -gcflags=-m (%s) failed: %v\n%s", tgt, err, outBytes)
+		}
+		out := string(outBytes)
+		for _, name := range mustEscape {
+			want := "moved to heap: " + name
+			if !strings.Contains(out, want) {
+				t.Errorf("%s: missing %q in escape output:\n%s", tgt, want, out)
+			}
+		}
+		for _, name := range mustNotEscape {
+			bad := "moved to heap: " + name
+			if strings.Contains(out, bad) {
+				t.Errorf("%s: unexpected %q in escape output:\n%s", tgt, bad, out)
+			}
+		}
+	}
+
+	commonEscapes := []string{
+		"directGPLocal",
+		"directReenterLocal",
+		"wrapGPLocal",
+		"wrapGPFPLocal",
+		"wrapExecPtrLocal",
+		"wrapBoxInner",
+	}
+	checkTarget(abi.LinuxAMD64, commonEscapes, []string{"_c0_ret"})
+	checkTarget(abi.WindowsAMD64, append(commonEscapes, "directCOMLocal", "directReenterCOMLocal"), []string{"_c0_ret"})
 }
