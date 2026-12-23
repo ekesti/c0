@@ -190,6 +190,11 @@ Odd6 odd6_op(Odd6 o, int32_t da, int16_t db) {
     return r;
 }
 
+Rect4D rect_make(double x, double y, double w, double h) {
+    Rect4D out = { x, y, w, h };
+    return out;
+}
+
 Rect4D rect_transform(Rect4D r, double dx, double dy) {
     Rect4D out = { r.x + dx, r.y + dy, r.w * 2.0, r.h * 3.0 };
     return out;
@@ -354,6 +359,7 @@ type oracleAPI interface {
 	cMixedFIOp(fn uintptr, m MixedFloatInt, da float64, db int32) MixedFloatInt
 	cThreeFloatsOp(fn uintptr, t ThreeFloats, k float32) ThreeFloats
 	cOdd6Op(fn uintptr, o Odd6, da int32, db int16) Odd6
+	cRectMake(fn uintptr, x, y, w, h float64) Rect4D
 	cRectTransform(fn uintptr, r Rect4D, dx, dy float64) Rect4D
 	cViewportShift(fn uintptr, v Viewport48, d float64) Viewport48
 	cAllOrNothing(fn uintptr, a0, a1, a2, a3, a4 int64, p PairInt, tail int64) int64
@@ -437,6 +443,7 @@ func goGrowOnlyCB(depth int32) {
 import (
 	"fmt"
 	"math"
+	"runtime"
 	"testing"
 	"unsafe"
 
@@ -599,6 +606,7 @@ func TestAllABIPaths(t *testing.T) {
 	// Zero-allocation gate for noreenter calls!
 	fnAdd := sym(t, h, "bench_add2")
 	fnMix := sym(t, h, "bench_mix4")
+	fnRectMake := sym(t, h, "rect_make")
 	fnRect := sym(t, h, "rect_transform")
 	if allocs := testing.AllocsPerRun(1000, func() { _ = cBenchAdd2(fnAdd, 1, 2) }); allocs != 0 {
 		t.Fatalf("cBenchAdd2 allocs = %%v, want 0", allocs)
@@ -606,8 +614,18 @@ func TestAllABIPaths(t *testing.T) {
 	if allocs := testing.AllocsPerRun(1000, func() { _ = cBenchMix4(fnMix, 1, 2.5, 3, 4.5) }); allocs != 0 {
 		t.Fatalf("cBenchMix4 allocs = %%v, want 0", allocs)
 	}
-	if allocs := testing.AllocsPerRun(1000, func() { _ = cRectTransform(fnRect, Rect4D{X: 1, Y: 2, W: 3, H: 4}, 1, 2) }); allocs != 0 {
-		t.Fatalf("cRectTransform allocs = %%v, want 0", allocs)
+	// Pure scalar-input RetIndirect (Frame.SRet) must stay 0-alloc on every arch (including riscv64/loong64).
+	if allocs := testing.AllocsPerRun(1000, func() { _ = cRectMake(fnRectMake, 1, 2, 3, 4) }); allocs != 0 {
+		t.Fatalf("cRectMake allocs = %%v, want 0", allocs)
+	}
+	// On LP64D (riscv64/loong64), >16B Rect4D argument uses PassIndirect via GP reg,
+	// whose buffer intentionally escapes via c0rt.Ptr for stack-growth safety (1 alloc).
+	maxRectTransformAllocs := 0.0
+	if runtime.GOARCH == "riscv64" || runtime.GOARCH == "loong64" {
+		maxRectTransformAllocs = 1.0
+	}
+	if allocs := testing.AllocsPerRun(1000, func() { _ = cRectTransform(fnRect, Rect4D{X: 1, Y: 2, W: 3, H: 4}, 1, 2) }); allocs > maxRectTransformAllocs {
+		t.Fatalf("cRectTransform allocs = %%v, want <= %%v", allocs, maxRectTransformAllocs)
 	}
 }
 
